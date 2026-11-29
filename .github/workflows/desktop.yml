@@ -13,13 +13,15 @@
 #     public half is in apps/desktop/src-tauri/tauri.conf.json. Losing it means installed apps can't
 #     update, so keep a backup.
 #   Apple signing and notarization (optional until set up; without them the app is an unsigned beta
-#   that people open with right-click → Open):
+#   that macOS asks about before its first start):
 #     APPLE_CERTIFICATE           Developer ID Application certificate, .p12, base64
 #     APPLE_CERTIFICATE_PASSWORD  its password
 #     APPLE_SIGNING_IDENTITY      e.g. "Developer ID Application: Jane Doe (TEAMID1234)"
 #     APPLE_API_ISSUER            App Store Connect API: issuer id
 #     APPLE_API_KEY               App Store Connect API: key id
 #     APPLE_API_KEY_P8            App Store Connect API: the .p8 file's contents
+#   Without them the app is signed ad hoc (signingIdentity "-" in tauri.conf.json), which Apple
+#   silicon Macs need to run it at all; APPLE_SIGNING_IDENTITY replaces that when set.
 name: Desktop
 
 on:
@@ -128,7 +130,7 @@ jobs:
           if [ "$SIGNED" = "true" ]; then
             how="Signed and notarized by Apple."
           else
-            how="Beta, not yet signed by Apple: the first time, right-click the app and choose **Open**."
+            how="Beta, not yet notarized by Apple, so macOS asks before the first start. On macOS 15 or newer: open the app, close the warning, then go to System Settings → Privacy & Security and choose **Open Anyway**. On older versions: right-click the app and choose **Open**."
           fi
           cat > notes.md <<NOTES
           Cloud Mail MCP for Mac $v: a window onto your own Cloud Mail MCP server, for Apple silicon and Intel Macs (macOS 11 or newer).
