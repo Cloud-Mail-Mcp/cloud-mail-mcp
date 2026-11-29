@@ -1,0 +1,153 @@
+# Builds Cloud Mail MCP for Mac (one universal app for Apple silicon and Intel) and publishes it.
+#
+#   push tag desktop-v0.1.0  →  GitHub release "Cloud Mail MCP for Mac 0.1.0" with the .dmg and the
+#                               update files, and the app's update feed (release "desktop-latest",
+#                               latest.json) points at it, so installed apps update themselves.
+#   Run workflow (manually)  →  build only; the .dmg is attached to the run as an artifact.
+#
+# Desktop releases are never marked "latest": the server's installer and its update checks use the
+# repository's latest release.
+#
+# Secrets
+#   TAURI_SIGNING_PRIVATE_KEY (+ TAURI_SIGNING_PRIVATE_KEY_PASSWORD): signs updates. Required; its
+#     public half is in apps/desktop/src-tauri/tauri.conf.json. Losing it means installed apps can't
+#     update, so keep a backup.
+#   Apple signing and notarization (optional until set up; without them the app is an unsigned beta
+#   that people open with right-click → Open):
+#     APPLE_CERTIFICATE           Developer ID Application certificate, .p12, base64
+#     APPLE_CERTIFICATE_PASSWORD  its password
+#     APPLE_SIGNING_IDENTITY      e.g. "Developer ID Application: Jane Doe (TEAMID1234)"
+#     APPLE_API_ISSUER            App Store Connect API: issuer id
+#     APPLE_API_KEY               App Store Connect API: key id
+#     APPLE_API_KEY_P8            App Store Connect API: the .p8 file's contents
+name: Desktop
+
+on:
+  push:
+    tags: ["desktop-v*.*.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-${{ github.ref }}
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Rust (Apple silicon + Intel)
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/desktop/src-tauri/target
+          key: desktop-cargo-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock') }}
+          restore-keys: desktop-cargo-
+      - run: pnpm install --frozen-lockfile
+
+      - name: Version
+        id: v
+        run: |
+          version=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
+          if [[ "$GITHUB_REF" == refs/tags/desktop-v* && "${GITHUB_REF_NAME#desktop-v}" != "$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match tauri.conf.json version $version"; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Apple signing (when set up)
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+        run: |
+          if [ -n "$APPLE_CERTIFICATE" ]; then
+            echo "SIGNED=true" >> "$GITHUB_ENV"
+            if [ -n "$APPLE_API_KEY_P8" ]; then
+              key="$RUNNER_TEMP/AuthKey.p8"
+              printf '%s' "$APPLE_API_KEY_P8" > "$key"
+              echo "APPLE_API_KEY_PATH=$key" >> "$GITHUB_ENV"
+            fi
+          else
+            echo "::warning::No Apple certificate: building an unsigned beta."
+          fi
+
+      - name: Build
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+        run: pnpm --filter @cloud-mail-mcp/desktop tauri build --target universal-apple-darwin
+
+      - name: Collect files
+        id: files
+        run: |
+          v="${{ steps.v.outputs.version }}"
+          b=apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle
+          mkdir -p out
+          cp "$b"/dmg/*.dmg "out/Cloud-Mail-MCP-$v-mac.dmg"
+          cp "$b/macos/Cloud Mail MCP.app.tar.gz" "out/Cloud-Mail-MCP-$v-mac.app.tar.gz"
+          cp "$b/macos/Cloud Mail MCP.app.tar.gz.sig" "out/Cloud-Mail-MCP-$v-mac.app.tar.gz.sig"
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloud-mail-mcp-mac-${{ steps.v.outputs.version }}
+          path: out/
+          retention-days: 14
+
+      - name: Publish
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${{ steps.v.outputs.version }}"
+          tag="$GITHUB_REF_NAME"
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag"
+          if [ "$SIGNED" = "true" ]; then
+            how="Signed and notarized by Apple."
+          else
+            how="Beta, not yet signed by Apple: the first time, right-click the app and choose **Open**."
+          fi
+          cat > notes.md <<NOTES
+          Cloud Mail MCP for Mac $v: a window onto your own Cloud Mail MCP server, for Apple silicon and Intel Macs (macOS 11 or newer).
+
+          Download **Cloud-Mail-MCP-$v-mac.dmg**, open it and drag the app to Applications. $how
+
+          Sign in with your server's address; your browser handles the sign-in, and your mail passwords stay on your server. Installed apps update themselves.
+          NOTES
+          gh release create "$tag" out/* --title "Cloud Mail MCP for Mac $v" --notes-file notes.md --latest=false
+
+          # The update feed installed apps check (a fixed URL; see tauri.conf.json).
+          node -e '
+            const fs = require("fs");
+            const [v, base] = process.argv.slice(1);
+            const sig = fs.readFileSync(`out/Cloud-Mail-MCP-${v}-mac.app.tar.gz.sig`, "utf8").trim();
+            const entry = { signature: sig, url: `${base}/Cloud-Mail-MCP-${v}-mac.app.tar.gz` };
+            fs.writeFileSync("latest.json", JSON.stringify({
+              version: v,
+              notes: `Cloud Mail MCP for Mac ${v}`,
+              pub_date: new Date().toISOString(),
+              platforms: { "darwin-aarch64": entry, "darwin-x86_64": entry },
+            }, null, 2));
+          ' "$v" "$base"
+          gh release view desktop-latest >/dev/null 2>&1 || \
+            gh release create desktop-latest --title "Desktop app update feed" \
+              --notes "Used by installed Cloud Mail MCP desktop apps to find updates. Download the app from the newest \"Cloud Mail MCP for Mac\" release instead." \
+              --latest=false --prerelease
+          gh release upload desktop-latest latest.json --clobber

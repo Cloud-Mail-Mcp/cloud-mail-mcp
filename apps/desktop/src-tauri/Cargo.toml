@@ -1,0 +1,46 @@
+[package]
+name = "cloud-mail-mcp-desktop"
+version = "0.1.0"
+description = "Cloud Mail MCP for Mac: a window onto your own Cloud Mail MCP server"
+authors = ["Cloud Mail MCP"]
+license = "AGPL-3.0-only"
+repository = "https://github.com/Cloud-Mail-Mcp/cloud-mail-mcp"
+edition = "2021"
+rust-version = "1.80"
+
+[lib]
+name = "cloud_mail_mcp_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-opener = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-deep-link = "2"
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+tauri-plugin-updater = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["net", "io-util", "time", "sync", "macros"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream", "http2", "charset"] }
+futures-util = "0.3"
+keyring = { version = "3", features = ["apple-native", "windows-native"] }
+url = "2"
+sha2 = "0.10"
+base64 = "0.22"
+getrandom = "0.2"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+dirs = "6"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros"] }

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The panel may call the app's own commands and listen to its events; everything else (browser, notifications, Keychain, updates) stays on the native side.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

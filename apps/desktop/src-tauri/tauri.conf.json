@@ -1,0 +1,59 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Cloud Mail MCP",
+  "version": "0.1.0",
+  "identifier": "com.cloudmailmcp.desktop",
+  "build": {
+    "frontendDist": "../../admin/dist-desktop",
+    "devUrl": "http://localhost:5174",
+    "beforeDevCommand": "pnpm --filter @cloud-mail-mcp/admin exec vite --mode desktop --base / --port 5174 --strictPort",
+    "beforeBuildCommand": "pnpm --filter @cloud-mail-mcp/admin build:desktop"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Cloud Mail MCP",
+        "width": 1200,
+        "height": 800,
+        "minWidth": 720,
+        "minHeight": 480
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http://localhost:* http://127.0.0.1:*; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https: http://localhost:* http://127.0.0.1:*; frame-src 'self' blob: data: about:"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app", "dmg"],
+    "createUpdaterArtifacts": true,
+    "category": "public.app-category.productivity",
+    "shortDescription": "Your mail, from your own Cloud Mail MCP server",
+    "copyright": "Cloud Mail MCP contributors, AGPL-3.0",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["mailto"]
+      }
+    },
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQ2MDZFQTI0OTMwNzU2MzgKUldRNFZnZVRKT29HUmlLdDZCbER6S2RIV3k4b0ozcnQzK1dpb0VqY3FOQXBYMmZHYVAydUoyNisK",
+      "endpoints": [
+        "https://github.com/Cloud-Mail-Mcp/cloud-mail-mcp/releases/download/desktop-latest/latest.json"
+      ]
+    }
+  }
+}
