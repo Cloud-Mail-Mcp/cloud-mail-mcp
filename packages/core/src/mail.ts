@@ -147,6 +147,39 @@ const asRemote = (f: FolderRow): RemoteFolder => ({
 /** Where a message sits: one folder copy, its UID there, and whether that copy is read. */
 type Place = { folder: FolderRow; uid: number | null; seen: boolean };
 
+/** How long the mail change log is kept (rows are trimmed by the worker). */
+export const CHANGES_KEEP_MS = 30 * 86_400_000;
+
+interface ChangesCursor {
+  xid: string;
+  seq: number;
+  at: number;
+}
+const encodeChangesCursor = (c: ChangesCursor) =>
+  Buffer.from(`1.${c.xid}.${c.seq}.${c.at}`).toString("base64url");
+function decodeChangesCursor(raw?: string): ChangesCursor | null {
+  if (!raw) return null;
+  const m = /^1\.(\d+)\.(\d+)\.(\d+)$/.exec(Buffer.from(raw, "base64url").toString("utf8"));
+  if (!m) return null;
+  return { xid: m[1] as string, seq: Number(m[2]), at: Number(m[3]) };
+}
+
+/** Trim the mail change log to CHANGES_KEEP_MS. Run now and then (the worker does, hourly). */
+export async function trimMailChanges(db: Db, batch = 50_000): Promise<number> {
+  const cutoff = new Date(Date.now() - CHANGES_KEEP_MS);
+  let total = 0;
+  for (;;) {
+    const res = (await db.execute(sql`
+      DELETE FROM mail_changes WHERE seq IN (
+        SELECT seq FROM mail_changes WHERE at < ${cutoff} ORDER BY seq LIMIT ${batch})`)) as unknown as {
+      count?: number;
+    };
+    const n = Number(res.count ?? 0);
+    total += n;
+    if (n < batch) return total;
+  }
+}
+
 export class MailService {
   constructor(
     private s: Services,
@@ -307,6 +340,83 @@ export class MailService {
         hasAttachments: Boolean(r.has_attachments),
         tags: (r.tags as string[] | null) ?? [],
       }));
+  }
+
+  // ───────────────────────────── changes feed ─────────────────────────────
+
+  /**
+   * What changed since `cursor`, for apps that keep their own copy (the desktop app). Without a
+   * cursor, or with one older than the 30-day change log, answers `reset: true` and a fresh
+   * cursor: take the cursor first, then load the mail, then ask for changes with it.
+   *
+   * `changed` holds each changed message's current summary (new, read/unread, flagged, tags,
+   * moved: `folders` is where it is now); `deleted` holds ids that no longer exist. A message can
+   * show up again on a later page; apply pages in order and keep the latest.
+   */
+  async changes(
+    access: Access,
+    opts: { cursor?: string; accountId?: string; limit?: number } = {},
+  ): Promise<{
+    cursor: string;
+    reset: boolean;
+    changed: MessageSummary[];
+    deleted: number[];
+    more: boolean;
+  }> {
+    const ids = accountsWith(access, "mail:read").filter(
+      (a) => !opts.accountId || a === opts.accountId,
+    );
+    if (opts.accountId && !ids.length)
+      throw new AccessDenied("You don't have read access to this account.");
+    const [snap] = (await this.db.execute(
+      sql`SELECT pg_snapshot_xmin(pg_current_snapshot())::text AS xmin`,
+    )) as unknown as Array<{ xmin: string }>;
+    const xmin = (snap as { xmin: string }).xmin;
+    const now = Date.now();
+    const from = decodeChangesCursor(opts.cursor);
+    if (!from || now - from.at > CHANGES_KEEP_MS - 86_400_000)
+      return {
+        cursor: encodeChangesCursor({ xid: xmin, seq: 0, at: now }),
+        reset: true,
+        changed: [],
+        deleted: [],
+        more: false,
+      };
+    const limit = Math.min(Math.max(opts.limit ?? 500, 1), 1000);
+    const rows = ids.length
+      ? ((await this.db.execute(sql`
+          SELECT seq, xid::text AS xid, account_id, message_id FROM mail_changes
+          WHERE (xid, seq) > (${from.xid}::xid8, ${from.seq}::bigint)
+            AND xid < ${xmin}::xid8
+            AND account_id = ANY(${pgArray(ids, "uuid")})
+          ORDER BY xid, seq
+          LIMIT ${limit}`)) as unknown as Array<{
+          seq: string | number;
+          xid: string;
+          account_id: string;
+          message_id: string | number;
+        }>)
+      : [];
+    const more = rows.length === limit;
+    const last = rows.at(-1);
+    // A full page continues after its last row; otherwise everything before xmin was read.
+    const next =
+      more && last
+        ? { xid: last.xid, seq: Number(last.seq), at: now }
+        : { xid: xmin, seq: 0, at: now };
+    const refs = new Map<number, string>();
+    for (const r of rows) refs.set(Number(r.message_id), r.account_id);
+    const changed = await this.hydrate(
+      [...refs].map(([messageId, accountId]) => ({ accountId, messageId })),
+    );
+    const found = new Set(changed.map((m) => m.id));
+    return {
+      cursor: encodeChangesCursor(next),
+      reset: false,
+      changed,
+      deleted: [...refs.keys()].filter((id) => !found.has(id)),
+      more,
+    };
   }
 
   // ───────────────────────────── reads ─────────────────────────────

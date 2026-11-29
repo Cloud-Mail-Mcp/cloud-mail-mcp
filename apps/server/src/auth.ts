@@ -1,5 +1,6 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
+import { userForAccessToken } from "@cloud-mail-mcp/core";
 import { and, type Db, eq, gt, memberships, sessions, users } from "@cloud-mail-mcp/db";
 import type { FastifyReply, FastifyRequest } from "fastify";
 
@@ -68,19 +69,39 @@ export interface SessionUser {
   role: "owner" | "admin" | "member" | "viewer";
 }
 
+const userSelect = {
+  id: users.id,
+  email: users.email,
+  name: users.name,
+  orgId: memberships.orgId,
+  role: memberships.role,
+};
+
+/** A person signed in to an app as themselves (the desktop app): `Authorization: Bearer cmcp_ut_…`. */
+export async function userFromBearer(
+  db: Db,
+  authorization: string | undefined,
+): Promise<(SessionUser & { device: string }) | null> {
+  const m = /^Bearer\s+(\S+)$/i.exec(authorization ?? "");
+  if (!m?.[1]) return null;
+  const t = await userForAccessToken(db, m[1]);
+  if (!t) return null;
+  const [row] = await db
+    .select(userSelect)
+    .from(users)
+    .innerJoin(memberships, eq(memberships.userId, users.id))
+    .where(eq(users.id, t.userId))
+    .limit(1);
+  return row ? { ...row, device: t.family } : null;
+}
+
 export async function userFromSession(
   db: Db,
   token: string | undefined,
 ): Promise<SessionUser | null> {
   if (!token) return null;
   const [row] = await db
-    .select({
-      id: users.id,
-      email: users.email,
-      name: users.name,
-      orgId: memberships.orgId,
-      role: memberships.role,
-    })
+    .select(userSelect)
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
     .innerJoin(memberships, eq(memberships.userId, users.id))
@@ -92,11 +113,29 @@ export async function userFromSession(
 declare module "fastify" {
   interface FastifyRequest {
     user: SessionUser;
+    /** Set when signed in with an app token instead of the browser cookie: its device id. */
+    device?: string;
   }
 }
 
+/**
+ * The signed-in person: the admin panel's session cookie, or an app's bearer token (scope
+ * "account"). Agents' tokens and API keys are never accepted here; they only work on /mcp.
+ */
 export function requireUser(db: Db) {
   return async (req: FastifyRequest, reply: FastifyReply) => {
+    if (req.headers.authorization) {
+      const u = await userFromBearer(db, req.headers.authorization);
+      if (!u)
+        return reply
+          .code(401)
+          .header("www-authenticate", 'Bearer error="invalid_token"')
+          .send({ error: "Your sign-in expired. Sign in again.", code: "invalid_token" });
+      const { device, ...user } = u;
+      req.user = user;
+      req.device = device;
+      return;
+    }
     const user = await userFromSession(db, sessionToken(req.cookies));
     if (!user) return reply.code(401).send({ error: "Not signed in" });
     req.user = user;

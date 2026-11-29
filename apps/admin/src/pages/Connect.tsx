@@ -5,9 +5,23 @@ import { ApiError, api } from "../lib/api";
 
 type Preset = "none" | "read" | "assistant" | "send_approval";
 
+/** An app on this computer (the desktop app) asking to sign in as the person. */
+interface SignInInfo {
+  request: {
+    id: string;
+    kind: "account";
+    clientName: string;
+    clientId: string;
+    clientKind: string;
+    redirectHost: string;
+  };
+  user: { email: string; name: string | null; role: string };
+}
+
 interface ConsentInfo {
   request: {
     id: string;
+    kind: "agent";
     clientName: string;
     clientId: string;
     clientKind: string;
@@ -31,22 +45,88 @@ export function ConnectPage() {
   const requestId = new URLSearchParams(window.location.search).get("request") ?? "";
   const info = useQuery({
     queryKey: ["oauth-request", requestId],
-    queryFn: () => api<ConsentInfo>(`/oauth/requests/${requestId}`),
+    queryFn: () => api<ConsentInfo | SignInInfo>(`/oauth/requests/${requestId}`),
     enabled: !!requestId,
   });
+  if (info.data?.request.kind === "account")
+    return <SignInConsent info={info.data as SignInInfo} />;
+  return <AgentConsent requestId={requestId} info={info} />;
+}
 
+/** "Sign in to Cloud Mail MCP for Mac?": the app gets the person's own access. */
+function SignInConsent({ info }: { info: SignInInfo }) {
+  const decide = useMutation({
+    mutationFn: (decision: "sign_in" | "deny") =>
+      api<{ redirect: string }>(`/oauth/requests/${info.request.id}`, {
+        method: "POST",
+        body: { decision },
+      }),
+    onSuccess: (r) => window.location.assign(r.redirect),
+  });
+  return (
+    <Frame>
+      <Card>
+        <div className="space-y-4">
+          <div>
+            <h1 className="text-lg font-semibold text-zinc-900 dark:text-zinc-50">
+              Sign in to {info.request.clientName}?
+            </h1>
+            <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
+              You're signing in as{" "}
+              <span className="font-medium text-zinc-800 dark:text-zinc-200">
+                {info.user.email}
+              </span>
+              . The app can do everything you can do here: read, send and organize mail and change
+              settings your role allows.
+            </p>
+          </div>
+          <Alert tone="warning" title="Only continue if you just started signing in">
+            Continue only if you opened this page from {info.request.clientName} on this computer
+            (it answers at {info.request.redirectHost}). If someone sent you this link, cancel.
+          </Alert>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">
+            You can sign the app out any time under Settings → Signed-in apps.
+          </p>
+          {decide.error && <Alert tone="error" title={(decide.error as Error).message} />}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              variant="secondary"
+              onClick={() => decide.mutate("deny")}
+              disabled={decide.isPending}
+            >
+              Cancel
+            </Button>
+            <Button onClick={() => decide.mutate("sign_in")} busy={decide.isPending}>
+              Sign in
+            </Button>
+          </div>
+        </div>
+      </Card>
+    </Frame>
+  );
+}
+
+/** An AI app (Claude, ChatGPT…) asking to connect as an agent. */
+function AgentConsent({
+  requestId,
+  info,
+}: {
+  requestId: string;
+  info: ReturnType<typeof useQuery<ConsentInfo | SignInInfo>>;
+}) {
   const [name, setName] = useState("");
   const [reuse, setReuse] = useState<string>("");
   const [allPreset, setAllPreset] = useState<Preset>("read");
   const [perBox, setPerBox] = useState<Record<string, Preset>>({});
 
+  const data = info.data as ConsentInfo | undefined;
   useEffect(() => {
-    if (!info.data) return;
-    setName(info.data.request.clientName);
+    if (!data) return;
+    setName(data.request.clientName);
     // Reconnecting the same app: offer to update its existing connection instead of adding one.
-    const prior = info.data.existing.find((e) => e.clientId === info.data.request.clientId);
+    const prior = data.existing.find((e) => e.clientId === data.request.clientId);
     if (prior) setReuse(prior.id);
-  }, [info.data]);
+  }, [data]);
 
   const decide = useMutation({
     mutationFn: (decision: "approve" | "deny") =>
@@ -59,7 +139,7 @@ export function ConnectPage() {
                 decision,
                 name,
                 agentId: reuse || null,
-                accounts: (info.data?.mailboxes ?? []).map((m) => ({
+                accounts: (data?.mailboxes ?? []).map((m) => ({
                   accountId: m.id,
                   preset: perBox[m.id] ?? allPreset,
                 })),

@@ -171,6 +171,8 @@ We considered giving each mailbox its own table and benchmarked it on 2026-11-17
    | `agents` | id, org_id, name, kind (`api_key`/`oauth_client`), created_by | An AI agent / integration. |
    | `api_keys` | id, agent_id, prefix, key_hash (sha256), last_used_at, expires_at | Shown once at creation. |
    | `oauth_clients` / `oauth_tokens` | | For MCP OAuth 2.1 + Dynamic Client Registration. |
+   | `user_tokens` | id, user_id, client_id, family, access_hash, refresh_hash, expiries, revoked_at | Apps a person signed in to as themselves (OAuth scope `account`: the desktop app). One family = one signed-in device. |
+   | `mail_changes` | seq, xid, account_id, message_id, at | Change log for `GET /api/v1/mail/changes`, written by triggers on `messages` / `message_folders`; kept 30 days. |
    | `grants` | id, agent_id, account_id, scopes[], folder_allow[], folder_deny[], send_policy (`allow`/`approve`/`deny`), rate_limit, expires_at | **The permission model** (§6). |
    | `pending_actions` | id, grant_id, kind (`send`/`delete`/…), payload, status, decided_by, decided_at | Approval queue. |
    | `audit_log` | id, org_id, actor (user/agent), account_id, action, target, result, ip, at | Append-only. |
@@ -373,6 +375,7 @@ interface SearchIndex {
 - **Configuration lives in the database, not `.env`.** `.env` only says how to reach Postgres. Mail accounts, storage (including S3 credentials) and sync settings are managed in the admin panel and stored in `accounts` / `app_settings`, with secrets encrypted.
 - **Credentials:** AES-256-GCM envelope encryption. Each account has a data key, encrypted by the master key. The master key is **never stored in the database** (a DB dump alone must not decrypt anything). It comes from `data/master.key`, auto-generated with mode 600 on first start, or from `CLOUD_MAIL_MCP_MASTER_KEY` (env, for Docker secrets) or a KMS on hosted. The admin panel shows a warning to back up the key file. Keys can be rotated.
 - **Admin auth:** argon2id passwords, TOTP MFA, secure session cookies. OIDC/SAML SSO is an `ee` feature.
+- **Apps signed in as a person (desktop app):** OAuth 2.1 authorization code + PKCE with scope `account`, allowed only with a loopback redirect (`http://127.0.0.1:<any port>/…`, RFC 8252), so a website can't receive the code. The consent page names the account and warns against links sent by others. Tokens (`cmcp_ut_…`, refresh `cmcp_urt_…`, rotating; reuse of an old refresh token signs the device out) work only on `/api/v1`, never on `/mcp`; agents' tokens and API keys work only on `/mcp`. People see and sign out their apps under Settings → Signed-in apps.
 - **API keys:** random 32 bytes with a recognizable prefix (`cmcp_…`; keys from before the rename start with `mmcp_` and still work), stored as a sha256 hash and shown once.
 - **Mail viewer:** HTML is sanitized (DOMPurify) and rendered in a sandboxed iframe. Remote images are blocked by default and proxied when allowed.
 - **Network:** bind to localhost unless a public URL is configured, Host-header allowlist, CORS locked to the admin origin, rate limiting on auth endpoints.
@@ -380,6 +383,12 @@ interface SearchIndex {
 - **Deletion safety:** `delete_messages` defaults to trash. Permanent delete needs a separate scope and is always audited.
 
 ---
+
+### 9a. Keeping a copy in sync (desktop app)
+
+- `GET /api/v1/mail/changes?cursor=` returns the messages that are new or changed (read, flagged, tags, folders) since the cursor, as summaries, plus `deleted` ids. Without a cursor, or with one older than the 30-day log, it answers `reset: true` and a fresh cursor (take the cursor, then load mail, then poll with it).
+- Rows come from statement-level triggers, so every write path is covered. Readers only take rows from transactions below the current snapshot's `xmin`, so a slow transaction that commits after a faster one is never skipped.
+- `GET /api/v1/events` is a server-sent event stream: `event: mail` with `{"accounts":[…]}` when mail in those mailboxes changes (Postgres `NOTIFY`, debounced to 0.5 s), plus a keep-alive comment every 25 s. A stream opened with an app token ends when that device is signed out.
 
 ## 10. Admin panel (v0.1)
 

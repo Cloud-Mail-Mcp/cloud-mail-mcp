@@ -26,7 +26,7 @@ const SetupBody = z.object({
 
 const LoginBody = z.object({ email: z.string().trim().min(1), password: z.string().min(1) });
 
-export async function authRoutes(app: FastifyInstance, { db, config, settings }: AppDeps) {
+export async function authRoutes(app: FastifyInstance, { db, config, settings, oauth }: AppDeps) {
   const limiter = new AttemptLimiter();
   // Secure when configured, or whenever this request arrived over HTTPS (also via a trusted proxy).
   const cookieOpts = (req: { protocol: string }) => ({
@@ -131,6 +131,12 @@ export async function authRoutes(app: FastifyInstance, { db, config, settings }:
   });
 
   app.post("/api/v1/auth/logout", async (req, reply) => {
+    // An app signed in as the person (desktop): signing out ends that device's tokens.
+    const bearer = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? "")?.[1];
+    if (bearer) {
+      await oauth.revoke(bearer);
+      return { ok: true };
+    }
     const token = sessionToken(req.cookies);
     if (token) await destroySession(db, token);
     reply.clearCookie(SESSION_COOKIE, { path: "/" });
@@ -138,5 +144,31 @@ export async function authRoutes(app: FastifyInstance, { db, config, settings }:
     return { ok: true };
   });
 
-  app.get("/api/v1/auth/me", { preHandler: requireUser(db) }, async (req) => ({ user: req.user }));
+  app.get("/api/v1/auth/me", { preHandler: requireUser(db) }, async (req) => ({
+    user: req.user,
+    ...(req.device ? { device: req.device } : {}),
+  }));
+
+  // ─────────── apps signed in as you (desktop app) ───────────
+
+  app.get("/api/v1/auth/devices", { preHandler: requireUser(db) }, async (req) => ({
+    devices: (await oauth.devices(req.user.id)).map((d) => ({
+      ...d,
+      current: d.id === req.device,
+    })),
+  }));
+
+  app.delete("/api/v1/auth/devices/:id", { preHandler: requireUser(db) }, async (req, reply) => {
+    const { id } = z.object({ id: z.uuid() }).parse(req.params);
+    if (!(await oauth.revokeDevice(req.user.id, id)))
+      return reply.code(404).send({ error: "That app isn't signed in." });
+    await audit(db, {
+      orgId: req.user.orgId,
+      actorType: "user",
+      actorId: req.user.id,
+      action: "oauth.sign_out",
+      target: id,
+    });
+    return { ok: true };
+  });
 }

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { AiUsageCard } from "../components/AiUsageCard";
+import { SignedInAppsCard } from "../components/SignedInAppsCard";
 import {
   Alert,
   Button,
@@ -492,6 +493,7 @@ export function SettingsPage() {
         <AssistantCard />
         <AiUsageCard />
         <AgentAccountsCard />
+        <SignedInAppsCard />
         <StorageCard />
         <SyncCard />
         <SystemCard />

@@ -4,7 +4,7 @@ import { parseSort } from "@cloud-mail-mcp/search";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { AppDeps } from "../app";
-import { requireRole, requireUser } from "../auth";
+import { requireRole, requireUser, userFromBearer } from "../auth";
 import { AddressList, Compose, IdList, toCompose } from "../schemas";
 
 /** Mail viewer API for the admin panel (acts as the signed-in user: full org access). */
@@ -36,6 +36,49 @@ export async function mailRoutes(app: FastifyInstance, d: AppDeps) {
       ...q,
       unreadOnly: q.unread,
       sort: parseSort(q.sort, q.order),
+    });
+  });
+
+  /** For apps that keep their own copy: what changed since a cursor (see MailService.changes). */
+  app.get("/api/v1/mail/changes", { preHandler: auth }, async (req) => {
+    const q = z
+      .object({
+        cursor: z.string().max(200).optional(),
+        accountId: z.uuid().optional(),
+        limit: z.coerce.number().int().min(1).max(1000).optional(),
+      })
+      .parse(req.query);
+    return d.mail.changes(await access(req), q);
+  });
+
+  /**
+   * Live "mail changed" events (server-sent events): `event: mail` with `{ "accounts": [...] }`
+   * whenever mail in those mailboxes changes, then ask /mail/changes for the details. A comment
+   * line every 25 seconds keeps proxies from closing the connection.
+   */
+  app.get("/api/v1/events", { preHandler: auth }, async (req, reply) => {
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-store, no-transform",
+      connection: "keep-alive",
+      "x-accel-buffering": "no", // don't let proxies hold the stream
+    });
+    const unsubscribe = d.events.subscribe(req.user.orgId, (accounts) => {
+      res.write(`event: mail\ndata: ${JSON.stringify({ accounts })}\n\n`);
+    });
+    await d.events.ready().catch(() => {});
+    res.write("retry: 5000\n\nevent: ready\ndata: {}\n\n");
+    // An app signed in with a token: the stream ends once that token expires or the device is
+    // signed out (the app reconnects with a fresh token).
+    const ping = setInterval(async () => {
+      if (req.device && !(await userFromBearer(d.db, req.headers.authorization))) return res.end();
+      res.write(": ping\n\n");
+    }, 25_000);
+    res.on("close", () => {
+      unsubscribe();
+      clearInterval(ping);
     });
   });
 

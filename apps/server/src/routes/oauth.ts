@@ -1,9 +1,15 @@
-import { GRANT_PRESETS, type GrantPreset, OAUTH_SCOPE, OAuthError } from "@cloud-mail-mcp/core";
+import {
+  ACCOUNT_SCOPE,
+  GRANT_PRESETS,
+  type GrantPreset,
+  OAUTH_SCOPE,
+  OAuthError,
+} from "@cloud-mail-mcp/core";
 import { accounts, eq } from "@cloud-mail-mcp/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { AppDeps } from "../app";
-import { requireRole, requireUser } from "../auth";
+import { requireUser } from "../auth";
 
 /**
  * OAuth 2.1 for MCP clients. Paste https://<server>/mcp into Claude, ChatGPT, Claude Code, Cursor…;
@@ -66,7 +72,6 @@ const flat = (body: unknown): Record<string, string | undefined> => {
 
 export async function oauthRoutes(app: FastifyInstance, d: AppDeps) {
   const auth = requireUser(d.db);
-  const admin = [auth, requireRole("owner", "admin")];
 
   // ─────────── discovery ───────────
 
@@ -102,7 +107,7 @@ export async function oauthRoutes(app: FastifyInstance, d: AppDeps) {
         "client_secret_basic",
         "client_secret_post",
       ],
-      scopes_supported: [OAUTH_SCOPE],
+      scopes_supported: [OAUTH_SCOPE, ACCOUNT_SCOPE],
       client_id_metadata_document_supported: true,
       authorization_response_iss_parameter_supported: true,
     };
@@ -137,11 +142,32 @@ export async function oauthRoutes(app: FastifyInstance, d: AppDeps) {
     }
   });
 
-  /** What the consent page shows: the app, where it returns to, and the mailboxes to choose from. */
-  app.get("/api/v1/oauth/requests/:id", { preHandler: admin }, async (req, reply) => {
+  /**
+   * What the consent page shows: the app, where it returns to, and the mailboxes to choose from.
+   * Connecting an agent needs an admin; signing in to an app as yourself (scope "account") is for
+   * anyone with an account.
+   */
+  const isAdmin = (req: FastifyRequest) => req.user.role === "owner" || req.user.role === "admin";
+  const notAdmin = (reply: FastifyReply) =>
+    reply.code(403).send({ error: "Only an owner or admin can connect AI apps." });
+
+  app.get("/api/v1/oauth/requests/:id", { preHandler: auth }, async (req, reply) => {
     const { id } = z.object({ id: z.uuid() }).parse(req.params);
     try {
       const r = d.oauth.request(id);
+      if (r.account)
+        return {
+          request: {
+            id: r.id,
+            kind: "account" as const,
+            clientName: r.clientName,
+            clientId: r.clientId,
+            clientKind: r.clientKind,
+            redirectHost: new URL(r.redirectUri).host,
+          },
+          user: { email: req.user.email, name: req.user.name, role: req.user.role },
+        };
+      if (!isAdmin(req)) return notAdmin(reply);
       const mailboxes = await d.db
         .select({
           id: accounts.id,
@@ -157,6 +183,7 @@ export async function oauthRoutes(app: FastifyInstance, d: AppDeps) {
       return {
         request: {
           id: r.id,
+          kind: "agent" as const,
           clientName: r.clientName,
           clientId: r.clientId,
           clientKind: r.clientKind,
@@ -172,11 +199,12 @@ export async function oauthRoutes(app: FastifyInstance, d: AppDeps) {
     }
   });
 
-  app.post("/api/v1/oauth/requests/:id", { preHandler: admin }, async (req, reply) => {
+  app.post("/api/v1/oauth/requests/:id", { preHandler: auth }, async (req, reply) => {
     const { id } = z.object({ id: z.uuid() }).parse(req.params);
     const b = z
       .discriminatedUnion("decision", [
         z.object({ decision: z.literal("deny") }),
+        z.object({ decision: z.literal("sign_in") }),
         z.object({
           decision: z.literal("approve"),
           name: z.string().trim().max(100).default(""),
@@ -194,6 +222,8 @@ export async function oauthRoutes(app: FastifyInstance, d: AppDeps) {
       .parse(req.body);
     try {
       if (b.decision === "deny") return { redirect: d.oauth.deny(id) };
+      if (b.decision === "sign_in") return { redirect: await d.oauth.approveAccount(id, req.user) };
+      if (!isAdmin(req)) return notAdmin(reply);
       // Only this org's mailboxes can be granted.
       const own = new Set(
         (
@@ -216,7 +246,10 @@ export async function oauthRoutes(app: FastifyInstance, d: AppDeps) {
   app.post("/oauth/token", async (req, reply) => {
     reply.header("cache-control", "no-store").header("pragma", "no-cache");
     try {
-      return await d.oauth.token(flat(req.body), basicAuth(req));
+      return await d.oauth.token(flat(req.body), basicAuth(req), {
+        ip: req.ip,
+        userAgent: req.headers["user-agent"],
+      });
     } catch (err) {
       return sendOAuthError(reply, err);
     }

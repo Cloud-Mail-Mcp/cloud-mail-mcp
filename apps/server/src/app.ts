@@ -22,6 +22,7 @@ import fastifyStatic from "@fastify/static";
 import Fastify from "fastify";
 import { ZodError } from "zod";
 import type { config as appConfig } from "./config";
+import { MailEvents } from "./events";
 import { mcpRoutes } from "./mcp";
 import { accountRoutes } from "./routes/accounts";
 import { agentRoutes } from "./routes/agents";
@@ -48,6 +49,7 @@ export interface AppDeps extends Services {
   oauth: OAuthService;
   masterKeyInfo: { source: "env" | "file" | "generated"; path?: string };
   sorter: SorterService;
+  events: MailEvents;
 }
 
 export async function buildApp(opts: {
@@ -82,6 +84,7 @@ export async function buildApp(opts: {
     oauth: new OAuthService(opts.db, policy, agentsSvc),
     approvals: new ApprovalService(opts.db, mail, policy),
     masterKeyInfo: opts.masterKeyInfo,
+    events: new MailEvents(opts.db, app.log),
     sorter: new SorterService({
       db: opts.db,
       settings: services.settings,
@@ -192,6 +195,7 @@ export async function buildApp(opts: {
   });
 
   app.addHook("onClose", async () => {
+    await deps.events.close();
     await services.pool.closeAll();
     await services.jobs.stop();
   });

@@ -26,6 +26,8 @@ import {
 
 const tsvector = customType<{ data: string }>({ dataType: () => "tsvector" });
 const bytea = customType<{ data: Buffer }>({ dataType: () => "bytea" });
+/** 64-bit transaction id (Postgres 13+), read as a decimal string. */
+const xid8 = customType<{ data: string }>({ dataType: () => "xid8" });
 
 const id = () => uuid("id").primaryKey().defaultRandom();
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
@@ -497,9 +499,8 @@ export const oauthClients = pgTable("oauth_clients", {
 export const oauthCodes = pgTable("oauth_codes", {
   codeHash: text("code_hash").primaryKey(),
   clientId: text("client_id").notNull(),
-  agentId: uuid("agent_id")
-    .notNull()
-    .references(() => agents.id, { onDelete: "cascade" }),
+  /** Null for a sign-in as the person (scope "account", e.g. the desktop app). */
+  agentId: uuid("agent_id").references(() => agents.id, { onDelete: "cascade" }),
   userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
   redirectUri: text("redirect_uri").notNull(),
   codeChallenge: text("code_challenge").notNull(),
@@ -691,4 +692,56 @@ export const accountEvents = pgTable(
     detail: jsonb("detail"),
   },
   (t) => [index("account_events_account_idx").on(t.accountId, t.id.desc())],
+);
+
+/**
+ * Apps a person signed in to as themselves (OAuth scope "account": the desktop app). Unlike
+ * agents' tokens, these act with the person's own access on /api/v1. Refresh tokens rotate; a
+ * family is one signed-in device, and revoking it signs that device out.
+ */
+export const userTokens = pgTable(
+  "user_tokens",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    clientId: text("client_id").notNull(),
+    clientName: text("client_name"),
+    family: uuid("family").notNull(),
+    accessHash: text("access_hash").notNull(),
+    refreshHash: text("refresh_hash").notNull(),
+    accessExpiresAt: timestamp("access_expires_at", { withTimezone: true }).notNull(),
+    refreshExpiresAt: timestamp("refresh_expires_at", { withTimezone: true }).notNull(),
+    rotatedAt: timestamp("rotated_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    ip: text("ip"),
+    userAgent: text("user_agent"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("user_tokens_access_uq").on(t.accessHash),
+    uniqueIndex("user_tokens_refresh_uq").on(t.refreshHash),
+    index("user_tokens_user_idx").on(t.userId),
+    index("user_tokens_family_idx").on(t.family),
+  ],
+);
+
+/**
+ * What changed in mail, for apps that keep their own copy (GET /api/v1/mail/changes). Rows are
+ * written by triggers on messages and message_folders (see migration 0010), so every code path is
+ * covered. `xid` is the writing transaction: readers only take rows from finished transactions,
+ * so a change can't be skipped by a slower transaction committing later. Kept for 30 days.
+ */
+export const mailChanges = pgTable(
+  "mail_changes",
+  {
+    seq: bigint("seq", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    xid: xid8("xid").notNull().default(sql`pg_current_xact_id()`),
+    accountId: uuid("account_id").notNull(),
+    messageId: bigint("message_id", { mode: "number" }).notNull(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("mail_changes_xid_idx").on(t.xid, t.seq), index("mail_changes_at_idx").on(t.at)],
 );

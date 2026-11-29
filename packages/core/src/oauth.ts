@@ -10,6 +10,7 @@ import {
   oauthCodes,
   oauthTokens,
   or,
+  userTokens,
 } from "@cloud-mail-mcp/db";
 import type { AgentService } from "./agents";
 import { audit } from "./audit";
@@ -47,6 +48,24 @@ export const REFRESH_PREFIX = "cmcp_rt_";
 /** Tokens issued before the rename start with mmcp_at_; they stay valid until they expire. */
 export const isAccessToken = (t: string) => t.startsWith(ACCESS_PREFIX) || t.startsWith("mmcp_at_");
 export const OAUTH_SCOPE = "mail";
+/**
+ * Sign in as the person (the desktop app): tokens act with the person's own access on /api/v1,
+ * not as an agent. Only for apps on the person's computer (loopback redirect, RFC 8252).
+ */
+export const ACCOUNT_SCOPE = "account";
+export const USER_ACCESS_PREFIX = "cmcp_ut_";
+export const USER_REFRESH_PREFIX = "cmcp_urt_";
+export const isUserAccessToken = (t: string) => t.startsWith(USER_ACCESS_PREFIX);
+const wantsAccount = (scope?: string) => !!scope?.split(/\s+/).includes(ACCOUNT_SCOPE);
+/** http://127.0.0.1:<port>/… style redirect: only an app on this computer can receive it. */
+const isLoopbackRedirect = (uri: string) => {
+  try {
+    const u = new URL(uri);
+    return u.protocol === "http:" && LOOPBACK.has(u.hostname);
+  } catch {
+    return false;
+  }
+};
 
 /** What the user can pick per mailbox on the approval screen. */
 export const GRANT_PRESETS = {
@@ -138,6 +157,32 @@ async function fetchClientMetadata(url: string): Promise<Record<string, unknown>
   }
 }
 
+/**
+ * Resolve a person's access token (scope "account", e.g. the desktop app) to their user id and
+ * device (token family). Null if unknown, revoked or expired.
+ */
+export async function userForAccessToken(
+  db: Db,
+  accessToken: string,
+): Promise<{ userId: string; family: string } | null> {
+  if (!isUserAccessToken(accessToken)) return null;
+  const now = new Date();
+  const [t] = await db
+    .select()
+    .from(userTokens)
+    .where(
+      and(
+        eq(userTokens.accessHash, sha256(accessToken)),
+        isNull(userTokens.revokedAt),
+        gt(userTokens.accessExpiresAt, now),
+      ),
+    );
+  if (!t) return null;
+  if (!t.lastUsedAt || now.getTime() - t.lastUsedAt.getTime() > 60_000)
+    await db.update(userTokens).set({ lastUsedAt: now }).where(eq(userTokens.id, t.id));
+  return { userId: t.userId, family: t.family };
+}
+
 // ───────────────────────────── service ─────────────────────────────
 
 export interface AuthorizeParams {
@@ -161,6 +206,8 @@ interface PendingRequest {
   codeChallenge: string;
   resource?: string;
   scope?: string;
+  /** Sign in as the person (scope "account") rather than connect as an agent. */
+  account: boolean;
   issuer: string;
   createdAt: number;
 }
@@ -302,6 +349,14 @@ export class OAuthService {
       return fail("unsupported_response_type", "Only response_type=code is supported.");
     if (!p.code_challenge || p.code_challenge_method !== "S256")
       return fail("invalid_request", "PKCE with code_challenge_method=S256 is required.");
+    const account = wantsAccount(p.scope);
+    if (account && p.scope?.trim() !== ACCOUNT_SCOPE)
+      return fail("invalid_scope", `Ask for "${ACCOUNT_SCOPE}" on its own.`);
+    if (account && !isLoopbackRedirect(p.redirect_uri))
+      return fail(
+        "invalid_scope",
+        "Signing in as yourself is only for apps on your computer (a loopback redirect).",
+      );
 
     this.sweep();
     const id = randomUUID();
@@ -315,6 +370,7 @@ export class OAuthService {
       codeChallenge: p.code_challenge,
       resource: p.resource,
       scope: p.scope,
+      account,
       issuer,
       createdAt: Date.now(),
     });
@@ -381,6 +437,7 @@ export class OAuthService {
     },
   ): Promise<string> {
     const r = this.request(id);
+    if (r.account) throw new OAuthError("invalid_request", "This is a sign-in request.");
     let agentId = input.agentId ?? null;
     if (agentId) {
       const [a] = await this.db
@@ -437,6 +494,38 @@ export class OAuthService {
       detail: { agentId, clientId: r.clientId },
     });
 
+    return this.codeRedirect(r, code);
+  }
+
+  /** The person approved signing in to an app on their computer as themselves (scope "account"). */
+  async approveAccount(id: string, user: { id: string; orgId: string }): Promise<string> {
+    const r = this.request(id);
+    if (!r.account) throw new OAuthError("invalid_request", "This is not a sign-in request.");
+    const code = token("cmcp_code_");
+    await this.db.insert(oauthCodes).values({
+      codeHash: sha256(code),
+      clientId: r.clientId,
+      agentId: null,
+      userId: user.id,
+      redirectUri: r.redirectUri,
+      codeChallenge: r.codeChallenge,
+      resource: r.resource,
+      scope: ACCOUNT_SCOPE,
+      expiresAt: new Date(Date.now() + CODE_TTL_MS),
+    });
+    this.pending.delete(id);
+    await audit(this.db, {
+      orgId: user.orgId,
+      actorType: "user",
+      actorId: user.id,
+      action: "oauth.sign_in",
+      target: r.clientName,
+      detail: { clientId: r.clientId },
+    });
+    return this.codeRedirect(r, code);
+  }
+
+  private codeRedirect(r: PendingRequest, code: string) {
     const u = new URL(r.redirectUri);
     u.searchParams.set("code", code);
     if (r.state) u.searchParams.set("state", r.state);
@@ -494,7 +583,41 @@ export class OAuthService {
     };
   }
 
-  async token(body: Record<string, string | undefined>, basic?: { id: string; secret: string }) {
+  private async issueUser(
+    userId: string,
+    client: ClientRow,
+    meta: { ip?: string; userAgent?: string },
+    family: string = randomUUID(),
+  ) {
+    const access = token(USER_ACCESS_PREFIX);
+    const refresh = token(USER_REFRESH_PREFIX);
+    const now = Date.now();
+    await this.db.insert(userTokens).values({
+      userId,
+      clientId: client.clientId,
+      clientName: client.clientName,
+      family,
+      accessHash: sha256(access),
+      refreshHash: sha256(refresh),
+      accessExpiresAt: new Date(now + ACCESS_TTL_S * 1000),
+      refreshExpiresAt: new Date(now + REFRESH_TTL_S * 1000),
+      ip: meta.ip,
+      userAgent: meta.userAgent?.slice(0, 300),
+    });
+    return {
+      access_token: access,
+      token_type: "Bearer",
+      expires_in: ACCESS_TTL_S,
+      refresh_token: refresh,
+      scope: ACCOUNT_SCOPE,
+    };
+  }
+
+  async token(
+    body: Record<string, string | undefined>,
+    basic?: { id: string; secret: string },
+    meta: { ip?: string; userAgent?: string } = {},
+  ) {
     const clientId = basic?.id ?? body.client_id;
     const client = await this.authenticateClient(clientId, basic?.secret ?? body.client_secret);
 
@@ -509,10 +632,16 @@ export class OAuthService {
         throw new OAuthError("invalid_grant", "Unknown or expired code.");
       if (c.usedAt) {
         // Code replay: revoke whatever it produced (RFC 6749 §4.1.2).
-        await this.db
-          .update(oauthTokens)
-          .set({ revokedAt: new Date() })
-          .where(and(eq(oauthTokens.agentId, c.agentId), eq(oauthTokens.clientId, c.clientId)));
+        if (c.agentId)
+          await this.db
+            .update(oauthTokens)
+            .set({ revokedAt: new Date() })
+            .where(and(eq(oauthTokens.agentId, c.agentId), eq(oauthTokens.clientId, c.clientId)));
+        else if (c.userId)
+          await this.db
+            .update(userTokens)
+            .set({ revokedAt: new Date() })
+            .where(and(eq(userTokens.userId, c.userId), eq(userTokens.clientId, c.clientId)));
         throw new OAuthError("invalid_grant", "This code was already used.");
       }
       if (c.expiresAt.getTime() < Date.now())
@@ -532,6 +661,10 @@ export class OAuthService {
         .update(oauthCodes)
         .set({ usedAt: new Date() })
         .where(eq(oauthCodes.codeHash, c.codeHash));
+      if (!c.agentId) {
+        if (!c.userId) throw new OAuthError("invalid_grant", "This account no longer exists.");
+        return this.issueUser(c.userId, client, meta);
+      }
       return this.issue(
         c.agentId,
         c.clientId,
@@ -543,6 +676,8 @@ export class OAuthService {
     if (body.grant_type === "refresh_token") {
       if (!body.refresh_token)
         throw new OAuthError("invalid_request", "refresh_token is required.");
+      if (body.refresh_token.startsWith(USER_REFRESH_PREFIX))
+        return this.refreshUser(body.refresh_token, client, meta);
       const [t] = await this.db
         .select()
         .from(oauthTokens)
@@ -572,10 +707,108 @@ export class OAuthService {
     throw new OAuthError("unsupported_grant_type", "Use authorization_code or refresh_token.");
   }
 
+  private async refreshUser(
+    refreshToken: string,
+    client: ClientRow,
+    meta: { ip?: string; userAgent?: string },
+  ) {
+    const [t] = await this.db
+      .select()
+      .from(userTokens)
+      .where(eq(userTokens.refreshHash, sha256(refreshToken)));
+    if (!t || t.clientId !== client.clientId)
+      throw new OAuthError("invalid_grant", "Unknown refresh token.");
+    if (t.rotatedAt || t.revokedAt) {
+      // Reuse of a rotated token means it leaked: sign that device out.
+      await this.db
+        .update(userTokens)
+        .set({ revokedAt: new Date() })
+        .where(eq(userTokens.family, t.family));
+      throw new OAuthError("invalid_grant", "You were signed out. Sign in again.");
+    }
+    if (t.refreshExpiresAt.getTime() < Date.now())
+      throw new OAuthError("invalid_grant", "Your sign-in expired. Sign in again.");
+    await this.db.update(userTokens).set({ rotatedAt: new Date() }).where(eq(userTokens.id, t.id));
+    return this.issueUser(t.userId, client, meta, t.family);
+  }
+
+  // ─────────── signed-in apps (scope "account") ───────────
+
+  /** The person's signed-in apps: one entry per device (token family) still signed in. */
+  async devices(userId: string) {
+    const now = new Date();
+    const rows = await this.db
+      .select()
+      .from(userTokens)
+      .where(eq(userTokens.userId, userId))
+      .orderBy(userTokens.createdAt);
+    const byFamily = new Map<
+      string,
+      {
+        id: string;
+        name: string;
+        clientId: string;
+        signedInAt: Date;
+        lastUsedAt: Date | null;
+        ip: string | null;
+        userAgent: string | null;
+        active: boolean;
+      }
+    >();
+    for (const r of rows) {
+      const live = !r.revokedAt && !r.rotatedAt && r.refreshExpiresAt > now;
+      const d = byFamily.get(r.family);
+      const used = r.lastUsedAt ?? r.createdAt;
+      if (!d) {
+        byFamily.set(r.family, {
+          id: r.family,
+          name: r.clientName ?? "An app",
+          clientId: r.clientId,
+          signedInAt: r.createdAt,
+          lastUsedAt: used,
+          ip: r.ip,
+          userAgent: r.userAgent,
+          active: live,
+        });
+      } else {
+        d.active ||= live;
+        if (!d.lastUsedAt || used > d.lastUsedAt) d.lastUsedAt = used;
+        d.ip = r.ip ?? d.ip;
+        d.userAgent = r.userAgent ?? d.userAgent;
+      }
+    }
+    return [...byFamily.values()]
+      .filter((d) => d.active)
+      .map(({ active: _a, ...d }) => d)
+      .sort((a, b) => (b.lastUsedAt?.getTime() ?? 0) - (a.lastUsedAt?.getTime() ?? 0));
+  }
+
+  /** Sign one device out. Returns false if it isn't this person's. */
+  async revokeDevice(userId: string, family: string): Promise<boolean> {
+    const rows = await this.db
+      .update(userTokens)
+      .set({ revokedAt: new Date() })
+      .where(and(eq(userTokens.userId, userId), eq(userTokens.family, family)))
+      .returning({ id: userTokens.id });
+    return rows.length > 0;
+  }
+
   /** RFC 7009: always succeeds; revokes the whole family the token belongs to. */
   async revoke(tokenValue: string | undefined) {
     if (!tokenValue) return;
     const h = sha256(tokenValue);
+    if (tokenValue.startsWith(USER_ACCESS_PREFIX) || tokenValue.startsWith(USER_REFRESH_PREFIX)) {
+      const [u] = await this.db
+        .select()
+        .from(userTokens)
+        .where(or(eq(userTokens.accessHash, h), eq(userTokens.refreshHash, h)));
+      if (u)
+        await this.db
+          .update(userTokens)
+          .set({ revokedAt: new Date() })
+          .where(eq(userTokens.family, u.family));
+      return;
+    }
     const [t] = await this.db
       .select()
       .from(oauthTokens)

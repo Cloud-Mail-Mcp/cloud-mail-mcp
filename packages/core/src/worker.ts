@@ -4,7 +4,7 @@ import type { RemoteFolder } from "@cloud-mail-mcp/module-sdk";
 import { accountEventLogger, errorEvent, recordAccountEvent } from "./account-events";
 import { QUEUES, type SyncJob } from "./jobs";
 import { createLogger } from "./logger";
-import { MailService } from "./mail";
+import { MailService, trimMailChanges } from "./mail";
 import { PolicyService } from "./policy";
 import type { Services } from "./services";
 import { SorterService } from "./sorter";
@@ -195,7 +195,15 @@ export async function startWorker(svc: Services, opts: { embedded?: boolean } = 
   }
 
   let refreshing = false;
+  let trimmedAt = 0;
   const tick = async () => {
+    // Hourly: drop mail change-log rows older than 30 days.
+    if (Date.now() - trimmedAt > 3_600_000) {
+      trimmedAt = Date.now();
+      await trimMailChanges(db).catch((e) =>
+        log.error("change log trim failed", { err: (e as Error).message }),
+      );
+    }
     await scheduleDue().catch((e) => log.error("schedule failed", { err: (e as Error).message }));
     await migrations
       .due(MIGRATE_EVERY_MS)

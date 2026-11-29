@@ -9,6 +9,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Groundwork for the desktop app
+
+- **Sign in to an app as yourself.** Apps on your computer (the upcoming Cloud Mail MCP desktop
+  app) can sign in through your browser with your own account instead of connecting as an AI
+  agent. The sign-in page says which account is signing in and warns you not to continue from a
+  link someone sent you.
+- **Settings → Signed-in apps** lists the apps signed in with your account, with **Sign out** for
+  each. Signing out takes effect immediately.
+- For app developers: `GET /api/v1/mail/changes` (what changed since a cursor) and
+  `GET /api/v1/events` (live "mail changed" events), both usable with the app's sign-in token.
+
 ## [0.2.0] - 2026-11-26
 
 **Highlights**
