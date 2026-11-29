@@ -1,11 +1,17 @@
 import "./styles.css";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { StrictMode } from "react";
+import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Redirect, Route, Router, Switch, useLocation } from "wouter";
 import { Shell } from "./components/Shell";
 import { Spinner } from "./components/ui";
+import { connectDesktopServer, type DesktopSession, desktop } from "./desktop/bridge";
+import { DesktopSignIn } from "./desktop/SignIn";
 import { ApiError, api, type Me } from "./lib/api";
+
+/** Built for the desktop app (vite --mode desktop): no cookies, a server chosen in the app. */
+const DESKTOP = import.meta.env.MODE === "desktop";
+
 import { AccountDetailPage, AccountsPage, AddAccountPage } from "./pages/Accounts";
 import { ApprovalsPage, AuditPage } from "./pages/Activity";
 import { AgentDetailPage, AgentsPage, PermissionsPage } from "./pages/Agents";
@@ -28,8 +34,8 @@ const queryClient = new QueryClient({
   },
 });
 
-function App() {
-  const [location] = useLocation();
+function App({ desktopServer }: { desktopServer?: string }) {
+  const [location, navigate] = useLocation();
   const setup = useQuery({
     queryKey: ["setup"],
     queryFn: () => api<{ needsSetup: boolean; hasUsers: boolean }>("/setup/status"),
@@ -40,13 +46,44 @@ function App() {
     enabled: setup.data?.hasUsers === true,
   });
 
+  // Desktop: mailto: links opened with the app, and notifications asking to open a message.
+  useEffect(() => {
+    if (!DESKTOP) return;
+    const off = desktop.onOpen((t) => {
+      if (t.mailto) navigate(`/mail?compose=${encodeURIComponent(t.mailto)}`);
+      else if (t.messageId) navigate(`/mail?open=${t.messageId}`);
+    });
+    // The app was signed out (on the server, or its sign-in expired): back to the sign-in screen.
+    const signedOut = () => void queryClient.resetQueries();
+    window.addEventListener("cmcp-signed-out", signedOut);
+    return () => {
+      window.removeEventListener("cmcp-signed-out", signedOut);
+      void off.then((f) => f());
+    };
+  }, [navigate]);
+
   if (setup.isLoading || (setup.data?.hasUsers && me.isLoading)) return <Spinner />;
   if (setup.error)
-    return <p className="p-8 text-red-600">Can't reach the Cloud Mail MCP server.</p>;
+    return (
+      <p className="p-8 text-red-600">
+        Can't reach the Cloud Mail MCP server{desktopServer ? ` at ${desktopServer}` : ""}.
+      </p>
+    );
+  if (DESKTOP && (setup.data?.needsSetup || !setup.data?.hasUsers))
+    return (
+      <p className="p-8 text-zinc-700 dark:text-zinc-300">
+        Finish setting up this server in your browser first: {desktopServer}/admin/
+      </p>
+    );
   // Brand-new server: setup wizard starts by creating the owner account.
   if (setup.data && !setup.data.hasUsers) return <SetupWizard key="owner" hasUsers={false} />;
   // Not signed in, or the session expired/was revoked.
-  if (me.isError || !me.data) return <LoginPage />;
+  if (me.isError || !me.data)
+    return DESKTOP ? (
+      <DesktopSignIn last={desktopServer ?? null} onSignedIn={() => window.location.reload()} />
+    ) : (
+      <LoginPage />
+    );
   // Owner exists but setup isn't finished: continue the wizard.
   if (setup.data?.needsSetup) return <SetupWizard key="settings" hasUsers />;
   // An AI app is asking to connect (OAuth): full-page consent, no admin chrome.
@@ -77,12 +114,34 @@ function App() {
   );
 }
 
+/**
+ * Desktop: until the app is signed in to a server, show the sign-in screen; then the usual panel,
+ * talking to that server with the app's token.
+ */
+function DesktopApp() {
+  const [session, setSession] = useState<DesktopSession | null>(null);
+  useEffect(() => {
+    void desktop.session().then(setSession);
+  }, []);
+  if (!session) return <Spinner />;
+  if (!session.server || !session.signedIn)
+    return (
+      <DesktopSignIn
+        last={session.server}
+        onSignedIn={(s) => {
+          void queryClient.resetQueries();
+          setSession(s);
+        }}
+      />
+    );
+  connectDesktopServer(session.server);
+  return <App desktopServer={session.server} />;
+}
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <Router base="/admin">
-        <App />
-      </Router>
+      <Router base={DESKTOP ? "" : "/admin"}>{DESKTOP ? <DesktopApp /> : <App />}</Router>
     </QueryClientProvider>
   </StrictMode>,
 );

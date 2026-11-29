@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { Link } from "wouter";
 import { Alert, Button, Card, PageHeader, Spinner } from "../components/ui";
-import { type AgentSummary, api, formatUsd } from "../lib/api";
+import { type AgentSummary, api, apiFetch, formatUsd } from "../lib/api";
 
 type Part = { key: string } & (
   | { kind: "text"; text: string }
@@ -102,9 +102,8 @@ export function ChatPage() {
     const ctrl = new AbortController();
     stop.current = ctrl;
     try {
-      const res = await fetch("/api/v1/chat", {
+      const res = await apiFetch("/chat", {
         method: "POST",
-        credentials: "same-origin",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ agentId, text: message, history }),
         signal: ctrl.signal,

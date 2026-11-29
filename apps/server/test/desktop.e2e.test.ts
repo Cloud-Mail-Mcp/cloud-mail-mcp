@@ -454,3 +454,32 @@ test("live events: an app hears that mail changed in its mailboxes", { skip }, a
   }
   assert.equal(await status("/events", "cmcp_ut_nope"), 401);
 });
+
+test("the desktop window may call /api/v1 cross-origin with its token; other origins may not", {
+  skip,
+}, async () => {
+  const pre = await fetch(`${base}/api/v1/auth/me`, {
+    method: "OPTIONS",
+    headers: {
+      origin: "tauri://localhost",
+      "access-control-request-method": "GET",
+      "access-control-request-headers": "authorization",
+    },
+  });
+  assert.equal(pre.status, 204);
+  assert.equal(pre.headers.get("access-control-allow-origin"), "tauri://localhost");
+  assert.match(pre.headers.get("access-control-allow-headers") ?? "", /authorization/);
+  assert.equal(pre.headers.get("access-control-allow-credentials"), null);
+
+  const t = await signIn(await registerDesktop());
+  const ok = await fetch(`${base}/api/v1/auth/me`, {
+    headers: { origin: "http://tauri.localhost", authorization: `Bearer ${t.access_token}` },
+  });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.headers.get("access-control-allow-origin"), "http://tauri.localhost");
+
+  const web = await fetch(`${base}/api/v1/auth/me`, {
+    headers: { origin: "https://evil.example", authorization: `Bearer ${t.access_token}` },
+  });
+  assert.equal(web.headers.get("access-control-allow-origin"), null);
+});

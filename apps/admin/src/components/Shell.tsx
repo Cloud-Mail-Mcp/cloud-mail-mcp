@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Link, useLocation } from "wouter";
-import { api, type Me } from "../lib/api";
+import { type Me, signOut } from "../lib/api";
 import { Logo } from "./ui";
 
 const nav: Array<{ href: string; label: string; soon?: boolean }> = [
@@ -21,7 +21,7 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
   const [location] = useLocation();
   const qc = useQueryClient();
   const logout = async () => {
-    await api("/auth/logout", { method: "POST" }).catch(() => {});
+    await signOut();
     // Drop every cached response (mail data included) and re-check the session.
     await qc.resetQueries();
   };

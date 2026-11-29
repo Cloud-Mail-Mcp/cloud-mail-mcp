@@ -17,10 +17,68 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * How the panel reaches the server. In the browser it's served by the server itself and signs in
+ * with the session cookie. The desktop app sets a transport: the server's address and the app's
+ * sign-in token (kept by the app, refreshed when it expires).
+ */
+export interface ApiTransport {
+  /** e.g. "https://mail.example.com" */
+  base: string;
+  /** Current access token (null: signed out). */
+  token: () => Promise<string | null>;
+  /** After a 401 with `failed`: get a fresh token; true to retry once. */
+  refresh: (failed: string | null) => Promise<boolean>;
+  /** Save a downloaded file (attachments) where the person keeps downloads. */
+  saveFile: (name: string, data: Blob) => Promise<void>;
+  /** After signing out on the server: forget the app's saved sign-in. */
+  signedOut: () => Promise<void>;
+}
+let transport: ApiTransport | null = null;
+export const setApiTransport = (t: ApiTransport | null) => {
+  transport = t;
+};
+/** Sign out: the session cookie in the browser; the app's sign-in in the desktop app. */
+export async function signOut() {
+  await api("/auth/logout", { method: "POST" }).catch(() => {});
+  await transport?.signedOut().catch(() => {});
+}
+
+/** True inside the desktop app. */
+export const isDesktop = () => transport !== null;
+
+/** fetch() for /api/v1 paths, with the right address and sign-in for browser or desktop app. */
+export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  if (!transport) return fetch(`/api/v1${path}`, { credentials: "same-origin", ...init });
+  const t = transport;
+  let token: string | null = null;
+  const send = async () => {
+    token = await t.token();
+    const headers = new Headers(init.headers);
+    if (token) headers.set("authorization", `Bearer ${token}`);
+    return fetch(`${t.base}/api/v1${path}`, { ...init, headers, credentials: "omit" });
+  };
+  const res = await send();
+  if (res.status === 401 && token && (await t.refresh(token).catch(() => false))) return send();
+  return res;
+}
+
+/** Open an attachment: a plain link in the browser; fetched and saved in the desktop app. */
+export async function downloadAttachment(
+  path: string,
+  name: string,
+  e?: { preventDefault(): void },
+) {
+  if (!transport) return; // the link's own href does it
+  e?.preventDefault();
+  const res = await apiFetch(path);
+  if (!res.ok) throw new ApiError(`Download failed (${res.status})`, res.status);
+  await transport.saveFile(name, await res.blob());
+}
+
 export async function api<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
-  const res = await fetch(`/api/v1${path}`, {
+  const res = await apiFetch(path, {
     method: init?.method ?? "GET",
-    credentials: "same-origin",
     headers: init?.body !== undefined ? { "content-type": "application/json" } : undefined,
     body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
   });

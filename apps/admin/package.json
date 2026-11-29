@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "build:desktop": "vite build --mode desktop --base / --outDir dist-desktop --emptyOutDir"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.108.0",

@@ -9,6 +9,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Write new mail
+
+- **New message** in Mail (or press **C**): choose which mailbox it's from, add To, Cc and a
+  subject, and send. Until now you could only reply.
+
 ### Groundwork for the desktop app
 
 - **Sign in to an app as yourself.** Apps on your computer (the upcoming Cloud Mail MCP desktop

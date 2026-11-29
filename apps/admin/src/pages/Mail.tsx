@@ -6,6 +6,13 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useSearch } from "wouter";
+import {
+  ComposeDialog,
+  type ComposeDraft,
+  emptyDraft,
+  parseMailto,
+} from "../components/ComposeDialog";
 import { DeleteFolderDialog, NewFolder, RenameFolder } from "../components/FolderTools";
 import { Alert, Button, Spinner } from "../components/ui";
 import {
@@ -13,6 +20,7 @@ import {
   accountName,
   addr,
   api,
+  downloadAttachment,
   type MailFolder,
   type MailTag,
   type MessageChecks,
@@ -261,6 +269,13 @@ function MessageCard({
                   <li key={a.id}>
                     <a
                       href={`/api/v1/mail/messages/${m.id}/attachments/${a.id}`}
+                      onClick={(e) =>
+                        void downloadAttachment(
+                          `/mail/messages/${m.id}/attachments/${a.id}`,
+                          a.filename ?? "attachment",
+                          e,
+                        ).catch((err) => window.alert((err as Error).message))
+                      }
                       className="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 px-2.5 py-1 text-xs text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
                     >
                       📎 {a.filename ?? "attachment"}
@@ -658,6 +673,21 @@ export function MailPage() {
   const [view, setView] = useState<View>({ folder: "inbox", label: "All inboxes" });
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
+  const [composing, setComposing] = useState<ComposeDraft | null>(null);
+  const [sentNote, setSentNote] = useState<string | null>(null);
+  // /mail?compose=mailto:… starts a new message (a mailto: link opened with the desktop app);
+  // /mail?open=<id> opens a message (a desktop notification was clicked).
+  const qs = useSearch();
+  const [, navigate] = useLocation();
+  useEffect(() => {
+    const p = new URLSearchParams(qs);
+    const link = p.get("compose");
+    const open = Number(p.get("open"));
+    if (link === null && !open) return;
+    if (link !== null) setComposing(parseMailto(link));
+    if (open) setSelected(open);
+    navigate("/mail", { replace: true });
+  }, [qs, navigate]);
   const [selected, setSelected] = useState<number | null>(null);
   // Multi-select: checked rows, and the last row clicked (shift-click selects the range to it).
   const [checked, setChecked] = useState<Set<number>>(new Set());
@@ -922,7 +952,7 @@ export function MailPage() {
       .map((f) => ({ value: `name:${keyOf(f)}`, label: label(f) }));
   }, [rows, checked]);
 
-  // Keyboard: Delete/Backspace deletes the open message, J/K move down/up the list.
+  // Keyboard: Delete/Backspace deletes the open message, J/K move down/up the list, C writes.
   const keyState = useRef({ selected, rows, removeMessage, checkedIds, act, toggleCheck });
   keyState.current = { selected, rows, removeMessage, checkedIds, act, toggleCheck };
   useEffect(() => {
@@ -931,6 +961,12 @@ export function MailPage() {
       const t = e.target as HTMLElement | null;
       if (t?.closest("input, textarea, select, [contenteditable=''], [contenteditable='true']"))
         return;
+      if (document.querySelector("[role='dialog']")) return; // a dialog has the keyboard
+      if (e.key === "c") {
+        e.preventDefault();
+        setComposing(emptyDraft);
+        return;
+      }
       const k = keyState.current;
       const { selected: sel, rows: list, removeMessage: remove } = k;
       if ((e.key === "Delete" || e.key === "Backspace") && k.checkedIds.length) {
@@ -1239,6 +1275,20 @@ export function MailPage() {
         />
       )}
 
+      {composing && (
+        <ComposeDialog
+          accounts={accountsQ.data?.accounts ?? []}
+          initial={composing}
+          defaultAccountId={view.accountId}
+          onClose={() => setComposing(null)}
+          onSent={(note) => {
+            setComposing(null);
+            setSentNote(note);
+            setTimeout(() => setSentNote(null), 6000);
+          }}
+        />
+      )}
+
       {/* List */}
       <section
         className={`flex w-full flex-col border-r border-zinc-200 lg:w-96 lg:shrink-0 dark:border-zinc-800 ${selected ? "hidden lg:flex" : "flex"}`}
@@ -1252,14 +1302,29 @@ export function MailPage() {
           }}
           className="border-b border-zinc-200 p-3 dark:border-zinc-800"
         >
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search: invoice from:dana has:attachment"
-            aria-label="Search mail"
-            className="w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
-          />
+          <div className="flex gap-2">
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search: invoice from:dana has:attachment"
+              aria-label="Search mail"
+              className="min-w-0 flex-1 rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+            />
+            <Button
+              type="button"
+              className="shrink-0 px-3"
+              onClick={() => setComposing(emptyDraft)}
+              title="New message (c)"
+            >
+              New
+            </Button>
+          </div>
+          {sentNote && (
+            <p role="status" className="mt-2 text-xs text-green-700 dark:text-green-400">
+              {sentNote}
+            </p>
+          )}
           <div className="mt-2 flex items-center justify-between gap-2">
             <p className="min-w-0 truncate text-xs text-zinc-500">
               {query

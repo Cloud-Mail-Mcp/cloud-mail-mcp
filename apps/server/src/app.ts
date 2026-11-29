@@ -37,6 +37,13 @@ import { settingsRoutes } from "./routes/settings";
 import { sorterRoutes } from "./routes/sorter";
 import { systemRoutes } from "./routes/system";
 
+/** Where the desktop app's window runs (macOS/Linux, Windows). */
+const DESKTOP_ORIGINS = new Set([
+  "tauri://localhost",
+  "http://tauri.localhost",
+  "https://tauri.localhost",
+]);
+
 /** Installed connector modules. Phase 2 adds msgraph / gmail here. */
 export const installedModules: ModuleManifest[] = [imapModule as unknown as ModuleManifest];
 
@@ -132,6 +139,23 @@ export async function buildApp(opts: {
           "access-control-allow-headers",
           "authorization, content-type, mcp-protocol-version, mcp-session-id, last-event-id",
         )
+        .header("access-control-max-age", "86400")
+        .send();
+    }
+  });
+
+  // The desktop app (Tauri) runs the panel from its own origin and calls /api/v1 with a bearer
+  // token (sign-in scope "account"). Only these origins, and never with cookies: a cross-origin
+  // request without the app's token gets nothing.
+  app.addHook("onRequest", async (req, reply) => {
+    const origin = req.headers.origin;
+    if (!origin || !DESKTOP_ORIGINS.has(origin) || !req.url.startsWith("/api/v1/")) return;
+    reply.header("access-control-allow-origin", origin).header("vary", "Origin");
+    if (req.method === "OPTIONS") {
+      return reply
+        .code(204)
+        .header("access-control-allow-methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+        .header("access-control-allow-headers", "authorization, content-type")
         .header("access-control-max-age", "86400")
         .send();
     }
