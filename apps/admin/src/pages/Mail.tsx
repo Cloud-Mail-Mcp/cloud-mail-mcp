@@ -100,9 +100,35 @@ function HtmlBody({ html }: { html: string }) {
     // follows our own resize straight away, several times in a row, is that loop: stop there.
     let lastSet = 0;
     let echoes = 0;
-    const fit = () => {
+    // Email wider than the pane (most newsletters are a fixed 600px): shrink it to fit, as mail
+    // apps do, instead of cutting off the right side. Below half size it stays at half and can
+    // be scrolled sideways. Re-measured when the pane's width changes or an image loads.
+    let scale = 1;
+    let fittedWidth = -1;
+    const fitWidth = () => {
+      const root = d.documentElement;
+      const body = d.body.style;
+      for (const p of ["transform", "transform-origin", "width", "box-sizing"])
+        body.removeProperty(p);
+      root.style.removeProperty("overflow-y");
+      const avail = root.clientWidth;
+      const natural = Math.max(d.body.scrollWidth, root.scrollWidth);
+      scale = natural > avail + 1 ? Math.max(0.5, avail / natural) : 1;
+      if (scale < 1) {
+        body.setProperty("box-sizing", "border-box", "important");
+        body.setProperty("width", `${natural}px`, "important");
+        body.setProperty("transform", `scale(${scale})`, "important");
+        body.setProperty("transform-origin", "0 0", "important");
+        // The frame is sized to the shrunken email; the full-size layout below it is empty.
+        root.style.setProperty("overflow-y", "hidden", "important");
+      }
+      fittedWidth = avail;
+    };
+    const fit = (remeasureWidth = false) => {
+      if (remeasureWidth || d.documentElement.clientWidth !== fittedWidth) fitWidth();
+      // Sizes inside the body are before shrinking; on-screen rectangles are after.
       const h = Math.max(
-        d.body.scrollHeight,
+        d.body.scrollHeight * scale,
         d.body.getBoundingClientRect().bottom,
         // Content can overflow the body (absolute positioning, floats).
         ...Array.from(d.body.children, (c) => c.getBoundingClientRect().bottom),
@@ -113,10 +139,10 @@ function HtmlBody({ html }: { html: string }) {
           .filter(
             (e) =>
               e.scrollHeight > e.clientHeight + 1 &&
-              e.clientHeight >= d.documentElement.clientHeight * 0.8 &&
+              e.clientHeight >= (d.documentElement.clientHeight * 0.8) / scale &&
               /auto|scroll/.test(d.defaultView?.getComputedStyle(e).overflowY ?? ""),
           )
-          .map((e) => e.getBoundingClientRect().top + e.scrollHeight),
+          .map((e) => e.getBoundingClientRect().top + e.scrollHeight * scale),
       );
       const next = Math.ceil(h) + 12;
       const now = performance.now();
@@ -127,13 +153,13 @@ function HtmlBody({ html }: { html: string }) {
       lastSet = now;
       f.style.height = `${next}px`;
     };
-    const ro = new ResizeObserver(fit);
-    fit();
+    const ro = new ResizeObserver(() => fit());
+    fit(true);
     ro.observe(d.body);
     ro.observe(f);
-    const onAsset = () => fit();
+    const onAsset = () => fit(true); // an image can make the email wider
     d.addEventListener("load", onAsset, true); // images, captured
-    d.fonts?.ready.then(fit).catch(() => {});
+    d.fonts?.ready.then(() => fit(true)).catch(() => {});
     cleanup.current = () => {
       ro.disconnect();
       d.removeEventListener("load", onAsset, true);
@@ -393,9 +419,14 @@ function Reader({
   onRemove,
   tags,
   foldersOf,
+  wide,
+  onToggleWide,
 }: {
   id: number;
   onClose: () => void;
+  /** Reading across the whole page, with the folder and message lists hidden. */
+  wide: boolean;
+  onToggleWide: () => void;
   onChanged: () => void;
   /** Delete, archive or spam: the page hides the message and opens the next one right away. */
   onRemove: (kind: RemoveKind, opts?: { blockSender?: boolean; folder?: number }) => void;
@@ -507,6 +538,18 @@ function Reader({
             className="mb-1 text-xs text-zinc-500 hover:underline lg:hidden"
           >
             ← Back to list
+          </button>
+          <button
+            type="button"
+            onClick={onToggleWide}
+            title={
+              wide
+                ? "Show the folders and message list again (E)"
+                : "Read across the whole page (E)"
+            }
+            className="mb-1 hidden text-xs text-zinc-500 hover:underline lg:inline"
+          >
+            {wide ? "← Show list" : "Expand ⤢"}
           </button>
           <h2 className="text-lg font-semibold text-zinc-900 dark:text-zinc-50">
             {current.subject || "(no subject)"}
@@ -689,6 +732,22 @@ export function MailPage() {
     navigate("/mail", { replace: true });
   }, [qs, navigate]);
   const [selected, setSelected] = useState<number | null>(null);
+  // Expanded reading: the open message across the whole page (remembered).
+  const [wide, setWide] = useState(() => {
+    try {
+      return localStorage.getItem("cloud-mail-mcp.wide-reader") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleWide = () =>
+    setWide((w) => {
+      try {
+        localStorage.setItem("cloud-mail-mcp.wide-reader", w ? "0" : "1");
+      } catch {}
+      return !w;
+    });
+  const readingWide = wide && selected !== null;
   // Multi-select: checked rows, and the last row clicked (shift-click selects the range to it).
   const [checked, setChecked] = useState<Set<number>>(new Set());
   const [anchor, setAnchor] = useState<number | null>(null);
@@ -952,9 +1011,18 @@ export function MailPage() {
       .map((f) => ({ value: `name:${keyOf(f)}`, label: label(f) }));
   }, [rows, checked]);
 
-  // Keyboard: Delete/Backspace deletes the open message, J/K move down/up the list, C writes.
-  const keyState = useRef({ selected, rows, removeMessage, checkedIds, act, toggleCheck });
-  keyState.current = { selected, rows, removeMessage, checkedIds, act, toggleCheck };
+  // Keyboard: Delete/Backspace deletes the open message, J/K move down/up the list, C writes,
+  // E expands the open message across the page (and back).
+  const keyState = useRef({
+    selected,
+    rows,
+    removeMessage,
+    checkedIds,
+    act,
+    toggleCheck,
+    toggleWide,
+  });
+  keyState.current = { selected, rows, removeMessage, checkedIds, act, toggleCheck, toggleWide };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
@@ -975,6 +1043,9 @@ export function MailPage() {
       } else if ((e.key === "Delete" || e.key === "Backspace") && sel != null) {
         e.preventDefault();
         void remove(sel, "trash");
+      } else if (e.key === "e" && sel != null) {
+        e.preventDefault();
+        k.toggleWide();
       } else if (e.key === "x" && sel != null) {
         e.preventDefault();
         k.toggleCheck(sel, false);
@@ -1107,7 +1178,7 @@ export function MailPage() {
       {/* Folders */}
       <nav
         aria-label="Mailboxes"
-        className="hidden w-60 shrink-0 overflow-y-auto border-r border-zinc-200 bg-white p-3 md:block dark:border-zinc-800 dark:bg-zinc-900"
+        className={`hidden w-60 shrink-0 overflow-y-auto border-r border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900 ${readingWide ? "" : "md:block"}`}
       >
         <button
           type="button"
@@ -1291,7 +1362,7 @@ export function MailPage() {
 
       {/* List */}
       <section
-        className={`flex w-full flex-col border-r border-zinc-200 lg:w-96 lg:shrink-0 dark:border-zinc-800 ${selected ? "hidden lg:flex" : "flex"}`}
+        className={`flex w-full flex-col border-r border-zinc-200 lg:w-80 lg:shrink-0 xl:w-96 dark:border-zinc-800 ${selected ? (readingWide ? "hidden" : "hidden lg:flex") : "flex"}`}
       >
         <form
           onSubmit={(e) => {
@@ -1657,6 +1728,8 @@ export function MailPage() {
           <Reader
             id={selected}
             onClose={() => setSelected(null)}
+            wide={wide}
+            onToggleWide={toggleWide}
             onChanged={refresh}
             onRemove={(kind, opts) => void removeMessage(selected, kind, opts)}
             tags={tagList}
@@ -1669,8 +1742,9 @@ export function MailPage() {
               Shortcuts: <kbd className="font-sans">J</kbd> / <kbd className="font-sans">K</kbd>{" "}
               next and previous · <kbd className="font-sans">Delete</kbd> deletes (the selected
               messages, or the open one) · <kbd className="font-sans">X</kbd> selects the open
-              message · <kbd className="font-sans">Esc</kbd> clears the selection · Shift-click
-              selects a range, Ctrl/⌘-click adds one
+              message · <kbd className="font-sans">E</kbd> expands the open message ·{" "}
+              <kbd className="font-sans">Esc</kbd> clears the selection · Shift-click selects a
+              range, Ctrl/⌘-click adds one
             </p>
           </div>
         )}

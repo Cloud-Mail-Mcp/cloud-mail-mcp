@@ -9,6 +9,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Reading mail
+
+- **Wide emails are no longer cut off.** Newsletters are usually 600 pixels wide; when the reading
+  pane was narrower than that, the right side of the email was hidden. Wide emails now shrink to
+  fit the pane, as in other mail apps.
+- **Expand** (or press **E**) reads the open message across the whole page, with the folders and
+  message list hidden; **Show list** brings them back. Mail remembers your choice.
+
 ### Write new mail
 
 - **New message** in Mail (or press **C**): choose which mailbox it's from, add To, Cc and a
@@ -24,6 +32,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   each. Signing out takes effect immediately.
 - For app developers: `GET /api/v1/mail/changes` (what changed since a cursor) and
   `GET /api/v1/events` (live "mail changed" events), both usable with the app's sign-in token.
+- Apps on your computer can also sign in through their own link scheme (like
+  `com.example.app:/callback`) instead of a `localhost` address, which some hosting firewalls
+  block.
 
 ## [0.2.0] - 2026-11-26
 
