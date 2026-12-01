@@ -1,12 +1,12 @@
 //! The app's sign-in against a real Cloud Mail MCP server: register, browser consent (done here
-//! over HTTP, the way the panel does it), code exchange over the loopback redirect, the Keychain,
+//! over HTTP, the way the panel does it), the com.cloudmailmcp.desktop: link back, the Keychain,
 //! refresh, an /api/v1 call, sign-out.
 //!
 //! Needs a running server and a signed-in browser session on it:
 //!   CMCP_TEST_SERVER=http://127.0.0.1:8898 CMCP_TEST_COOKIE='cmcp_session=…' cargo test
 //! Skipped when they aren't set.
 
-use cloud_mail_mcp_desktop_lib::auth::Auth;
+use cloud_mail_mcp_desktop_lib::auth::{Auth, SignInEvent};
 use reqwest::redirect::Policy;
 
 fn env() -> Option<(String, String)> {
@@ -17,8 +17,13 @@ fn env() -> Option<(String, String)> {
 }
 
 /// What the person's browser does: open the authorize URL, land on the consent page, press
-/// "Sign in", and follow the redirect back to the app's loopback listener.
-async fn consent(server: String, cookie: String, authorize: String) -> Result<(), String> {
+/// "Sign in", and open the com.cloudmailmcp.desktop: link it's sent back with (handed to the app).
+async fn consent(
+    server: String,
+    cookie: String,
+    authorize: String,
+    app: tokio::sync::mpsc::UnboundedSender<SignInEvent>,
+) -> Result<(), String> {
     let http = reqwest::Client::builder()
         .redirect(Policy::none())
         .build()
@@ -56,16 +61,15 @@ async fn consent(server: String, cookie: String, authorize: String) -> Result<()
         .await
         .map_err(|e| e.to_string())?;
     let back = decided["redirect"].as_str().ok_or(format!("{decided}"))?;
-    assert!(back.starts_with("http://127.0.0.1:"), "{back}");
-    let page = http
-        .get(back)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .text()
-        .await
-        .unwrap();
-    assert!(page.contains("You're signed in"), "{page}");
+    assert!(
+        back.starts_with("com.cloudmailmcp.desktop:/callback?"),
+        "{back}"
+    );
+    // A link from some other sign-in (wrong state) is ignored; the real one completes it.
+    let _ = app.send(SignInEvent::Callback(
+        "com.cloudmailmcp.desktop:/callback?code=x&state=someone-else".into(),
+    ));
+    let _ = app.send(SignInEvent::Callback(back.to_string()));
     Ok(())
 }
 
@@ -79,7 +83,7 @@ async fn sign_in_refresh_sign_out() {
     let auth = Auth::new(dir.clone());
     assert!(!auth.session().await.signed_in);
 
-    let (_cancel, rx) = tokio::sync::oneshot::channel();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     let (s, c) = (server.clone(), cookie.clone());
     let browser = std::sync::Arc::new(std::sync::Mutex::new(None));
     let slot = browser.clone();
@@ -87,7 +91,8 @@ async fn sign_in_refresh_sign_out() {
         .sign_in(
             &server,
             move |authorize| {
-                *slot.lock().unwrap() = Some(tokio::spawn(consent(s, c, authorize.to_string())));
+                *slot.lock().unwrap() =
+                    Some(tokio::spawn(consent(s, c, authorize.to_string(), tx)));
                 Ok(())
             },
             rx,
@@ -151,8 +156,29 @@ async fn sign_in_refresh_sign_out() {
 
     // A second sign-in reuses the registered app (no new registration needed).
     let saved = std::fs::read_to_string(dir.join("config.json")).unwrap();
-    assert!(saved.contains("\"clients\""), "{saved}");
+    assert!(saved.contains("\"apps\""), "{saved}");
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn cancel_in_the_app() {
+    let Some((server, _)) = env() else { return };
+    let auth =
+        Auth::new(std::env::temp_dir().join(format!("cmcp-desktop-cancel-{}", std::process::id())));
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let err = auth
+        .sign_in(
+            &server,
+            move |_| {
+                let _ = tx.send(SignInEvent::Cancel);
+                Ok(())
+            },
+            rx,
+        )
+        .await
+        .err();
+    assert_eq!(err.as_deref(), Some("cancelled"));
+    assert!(!auth.session().await.signed_in);
 }
 
 #[test]

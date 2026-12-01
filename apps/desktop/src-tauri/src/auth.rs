@@ -1,8 +1,10 @@
 //! Signing in to a Cloud Mail MCP server as yourself (OAuth scope "account").
 //!
-//! The browser does the sign-in (the app never sees the password): authorization code + PKCE with
-//! a loopback redirect (RFC 8252). The refresh token lives in the macOS Keychain; the access token
-//! only in memory. Refresh tokens rotate, so refreshes are serialized behind one lock.
+//! The browser does the sign-in (the app never sees the password): authorization code + PKCE,
+//! coming back to the app through its own scheme, com.cloudmailmcp.desktop:/callback (RFC 8252
+//! §7.1). Not a loopback redirect: hosting firewalls commonly refuse requests that carry an
+//! http://127.0.0.1 URL. The refresh token lives in the Keychain; the access token only in
+//! memory. Refresh tokens rotate, so refreshes are serialized behind one lock.
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{Deserialize, Serialize};
@@ -10,9 +12,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
-use tokio::sync::Mutex;
+use tokio::sync::{mpsc, Mutex};
 
 pub const CLIENT_NAME: &str = if cfg!(target_os = "macos") {
     "Cloud Mail MCP for Mac"
@@ -20,16 +20,27 @@ pub const CLIENT_NAME: &str = if cfg!(target_os = "macos") {
     "Cloud Mail MCP for Windows"
 };
 const KEYCHAIN_SERVICE: &str = "com.cloudmailmcp.desktop";
-/// Registered once per server; the port is chosen per sign-in (loopback: any port is accepted).
-const REGISTERED_REDIRECT: &str = "http://127.0.0.1/callback";
+/// The app's own URL scheme (registered with the system in tauri.conf.json, deep-link plugin).
+pub const SCHEME: &str = "com.cloudmailmcp.desktop";
+/// Where the browser hands the sign-in back to the app.
+const REDIRECT: &str = "com.cloudmailmcp.desktop:/callback";
+
+/// What a sign-in in progress waits for.
+pub enum SignInEvent {
+    /// The browser opened a com.cloudmailmcp.desktop: link.
+    Callback(String),
+    /// The person pressed Cancel in the app.
+    Cancel,
+}
 
 /// What the app remembers between launches (no secrets: those are in the Keychain).
 #[derive(Default, Serialize, Deserialize, Clone)]
 pub struct Config {
     /// The server's origin, e.g. "https://mail.example.com".
     pub server: Option<String>,
-    /// OAuth client id this app registered with each server.
-    #[serde(default)]
+    /// OAuth client id this app registered with each server. (Stored as "apps": registrations
+    /// from 0.1.0 betas, saved as "clients", used a loopback redirect and are left behind.)
+    #[serde(default, rename = "apps")]
     pub clients: HashMap<String, String>,
 }
 
@@ -114,88 +125,27 @@ pub fn normalize_server(input: &str) -> Result<String, String> {
     Ok(u.origin().ascii_serialization())
 }
 
-const PAGE: &str = r#"<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cloud Mail MCP</title>
-<style>body{font:16px/1.5 system-ui,sans-serif;background:#f6f7f9;color:#111;display:grid;place-items:center;min-height:100vh;margin:0;padding:16px}
-main{max-width:440px;background:#fff;border:1px solid #e3e5e8;border-radius:12px;padding:28px}h1{font-size:20px;margin:0 0 8px}p{margin:0;color:#444}
-@media(prefers-color-scheme:dark){body{background:#0f1115;color:#eee}main{background:#181b21;border-color:#2a2e36}p{color:#bbb}}</style></head>
-<body><main><h1>{title}</h1><p>{text}</p></main></body></html>"#;
-
-fn page(title: &str, text: &str) -> String {
-    let esc = |s: &str| {
-        s.replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-            .replace('"', "&quot;")
-    };
-    PAGE.replace("{title}", &esc(title))
-        .replace("{text}", &esc(text))
-}
-
-/// Wait for the browser to come back to http://127.0.0.1:<port>/callback?code=…&state=…
-async fn wait_for_code(listener: TcpListener, state: &str) -> Result<String, String> {
-    loop {
-        let (mut sock, _) = listener.accept().await.map_err(|e| e.to_string())?;
-        let mut buf = vec![0u8; 8192];
-        let n = sock.read(&mut buf).await.unwrap_or(0);
-        let req = String::from_utf8_lossy(&buf[..n]);
-        let target = req
-            .lines()
-            .next()
-            .and_then(|l| l.split_whitespace().nth(1))
-            .unwrap_or("/");
-        let parsed = url::Url::parse(&format!("http://127.0.0.1{target}")).ok();
-        let Some(u) = parsed.filter(|u| u.path() == "/callback") else {
-            let _ = sock
-                .write_all(
-                    b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
-                )
-                .await;
-            continue; // e.g. /favicon.ico
-        };
-        let q: HashMap<String, String> = u.query_pairs().into_owned().collect();
-        let (outcome, html) = if q.get("state").map(String::as_str) != Some(state) {
-            (
-                Err("The sign-in didn't match this app's request. Try again.".to_string()),
-                page(
-                    "Something went wrong",
-                    "Go back to Cloud Mail MCP and try signing in again.",
-                ),
-            )
-        } else if let Some(err) = q.get("error") {
-            let msg = if err == "access_denied" {
-                "cancelled".to_string()
-            } else {
-                q.get("error_description")
-                    .cloned()
-                    .unwrap_or_else(|| err.clone())
-            };
-            (
-                Err(msg),
-                page(
-                    "Not signed in",
-                    "You can close this tab and go back to Cloud Mail MCP.",
-                ),
-            )
-        } else if let Some(code) = q.get("code") {
-            (
-                Ok(code.clone()),
-                page(
-                    "You're signed in",
-                    "You can close this tab and go back to Cloud Mail MCP.",
-                ),
-            )
-        } else {
-            continue;
-        };
-        let resp = format!(
-            "HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: {}\r\ncache-control: no-store\r\nconnection: close\r\n\r\n{}",
-            html.len(),
-            html
-        );
-        let _ = sock.write_all(resp.as_bytes()).await;
-        let _ = sock.shutdown().await;
-        return outcome;
+/// The code from a com.cloudmailmcp.desktop:/callback link, if it belongs to this sign-in.
+/// None: not ours (another sign-in's tab, or some other link), keep waiting.
+fn callback_code(link: &str, state: &str) -> Option<Result<String, String>> {
+    let u = url::Url::parse(link).ok()?;
+    if u.scheme() != SCHEME || u.path() != "/callback" {
+        return None;
     }
+    let q: HashMap<String, String> = u.query_pairs().into_owned().collect();
+    if q.get("state").map(String::as_str) != Some(state) {
+        return None;
+    }
+    if let Some(err) = q.get("error") {
+        return Some(Err(if err == "access_denied" {
+            "cancelled".to_string()
+        } else {
+            q.get("error_description")
+                .cloned()
+                .unwrap_or_else(|| err.clone())
+        }));
+    }
+    q.get("code").cloned().map(Ok)
 }
 
 impl Auth {
@@ -282,7 +232,7 @@ impl Auth {
             .json(&serde_json::json!({
                 "client_name": CLIENT_NAME,
                 "client_uri": "https://cloudmailmcp.com",
-                "redirect_uris": [REGISTERED_REDIRECT],
+                "redirect_uris": [REDIRECT],
                 "grant_types": ["authorization_code", "refresh_token"],
                 "response_types": ["code"],
                 "token_endpoint_auth_method": "none",
@@ -334,13 +284,13 @@ impl Auth {
         })
     }
 
-    /// The whole browser sign-in. `open` opens a URL in the person's browser; `cancel` resolves
-    /// when they press Cancel.
+    /// The whole browser sign-in. `open` opens a URL in the person's browser; `events` brings the
+    /// com.cloudmailmcp.desktop: link the browser comes back with, or Cancel.
     pub async fn sign_in(
         &self,
         server: &str,
         open: impl FnOnce(&str) -> Result<(), String>,
-        cancel: tokio::sync::oneshot::Receiver<()>,
+        mut events: mpsc::UnboundedReceiver<SignInEvent>,
     ) -> Result<Session, String> {
         let server = normalize_server(server)?;
         let ep = self.discover(&server).await?;
@@ -361,28 +311,33 @@ impl Auth {
         let verifier = random_b64(32);
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
         let state = random_b64(16);
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .map_err(|e| e.to_string())?;
-        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-        let redirect = format!("http://127.0.0.1:{port}/callback");
         let mut url = url::Url::parse(&ep.authorization_endpoint).map_err(|e| e.to_string())?;
         url.query_pairs_mut()
             .append_pair("response_type", "code")
             .append_pair("client_id", &client_id)
-            .append_pair("redirect_uri", &redirect)
+            .append_pair("redirect_uri", REDIRECT)
             .append_pair("code_challenge", &challenge)
             .append_pair("code_challenge_method", "S256")
             .append_pair("scope", "account")
             .append_pair("state", &state);
         open(url.as_str())?;
 
-        let code = tokio::select! {
-            r = wait_for_code(listener, &state) => r,
-            _ = cancel => Err("cancelled".to_string()),
-            _ = tokio::time::sleep(Duration::from_secs(15 * 60)) =>
-                Err("Signing in took too long. Try again.".to_string()),
+        let wait = async {
+            while let Some(event) = events.recv().await {
+                match event {
+                    SignInEvent::Cancel => return Err("cancelled".to_string()),
+                    SignInEvent::Callback(link) => {
+                        if let Some(result) = callback_code(&link, &state) {
+                            return result;
+                        }
+                    }
+                }
+            }
+            Err("cancelled".to_string())
         };
+        let code = tokio::time::timeout(Duration::from_secs(15 * 60), wait)
+            .await
+            .unwrap_or_else(|_| Err("Signing in took too long. Try again.".to_string()));
         let code = match code {
             Ok(c) => c,
             Err(e) => {
@@ -404,7 +359,7 @@ impl Auth {
                     ("client_id", &client_id),
                     ("code", &code),
                     ("code_verifier", &verifier),
-                    ("redirect_uri", &redirect),
+                    ("redirect_uri", REDIRECT),
                 ],
             )
             .await

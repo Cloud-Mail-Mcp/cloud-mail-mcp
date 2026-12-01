@@ -55,14 +55,16 @@ export function ConnectPage() {
 
 /** "Sign in to Cloud Mail MCP for Mac?": the app gets the person's own access. */
 function SignInConsent({ info }: { info: SignInInfo }) {
+  const [handedOff, setHandedOff] = useState<Decision | null>(null);
   const decide = useMutation({
     mutationFn: (decision: "sign_in" | "deny") =>
       api<{ redirect: string }>(`/oauth/requests/${info.request.id}`, {
         method: "POST",
         body: { decision },
       }),
-    onSuccess: (r) => window.location.assign(r.redirect),
+    onSuccess: (r, decision) => goBack(r.redirect, decision, setHandedOff),
   });
+  if (handedOff) return <Handoff app={info.request.clientName} decision={handedOff} />;
   return (
     <Frame>
       <Card>
@@ -118,6 +120,7 @@ function AgentConsent({
   const [reuse, setReuse] = useState<string>("");
   const [allPreset, setAllPreset] = useState<Preset>("read");
   const [perBox, setPerBox] = useState<Record<string, Preset>>({});
+  const [handedOff, setHandedOff] = useState<Decision | null>(null);
 
   const data = info.data as ConsentInfo | undefined;
   useEffect(() => {
@@ -145,9 +148,11 @@ function AgentConsent({
                 })),
               },
       }),
-    onSuccess: (r) => window.location.assign(r.redirect),
+    onSuccess: (r, decision) => goBack(r.redirect, decision, setHandedOff),
   });
 
+  if (handedOff && info.data)
+    return <Handoff app={info.data.request.clientName} decision={handedOff} />;
   if (!requestId)
     return (
       <Frame>
@@ -317,6 +322,34 @@ function PresetSelect({
         </option>
       ))}
     </select>
+  );
+}
+
+/**
+ * Send the browser back to the app. An https/http redirect leaves this page; a desktop app's own
+ * scheme (com.example.app:/callback) hands over to the app and leaves the tab here, so say so.
+ */
+function goBack(redirect: string, decision: string, done: (d: Decision) => void) {
+  window.location.assign(redirect);
+  if (!/^https?:/i.test(redirect)) done(decision === "deny" ? "cancelled" : "done");
+}
+
+type Decision = "done" | "cancelled";
+
+function Handoff({ app, decision }: { app: string; decision: Decision }) {
+  return (
+    <Frame>
+      <Card>
+        <h1 className="text-lg font-semibold text-zinc-900 dark:text-zinc-50">
+          {decision === "done" ? `Back to ${app}` : "Cancelled"}
+        </h1>
+        <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
+          {decision === "done"
+            ? `If your browser asks, allow it to open ${app}. Then you can close this tab.`
+            : `${app} wasn't given access. You can close this tab.`}
+        </p>
+      </Card>
+    </Frame>
   );
 }
 

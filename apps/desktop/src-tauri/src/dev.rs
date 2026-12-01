@@ -3,13 +3,15 @@
 //!
 //!   CMCP_DEV_SIGN_IN='http://127.0.0.1:8898 cloud_mail_mcp_session=…' pnpm app:dev
 //!
-//! The browser session cookie approves the consent the way the panel does after "Sign in".
+//! The browser session cookie approves the consent the way the panel does after "Sign in"; the
+//! link back is opened through macOS, so it arrives through the app's registered scheme.
 
-use crate::auth::Auth;
+use crate::auth::{Auth, SignInEvent};
 use reqwest::redirect::Policy;
 use std::sync::Arc;
 
-async fn consent(server: &str, cookie: &str, authorize: &str) -> Result<(), String> {
+/// Approve the sign-in; returns the com.cloudmailmcp.desktop: link the browser would open.
+async fn consent(server: &str, cookie: &str, authorize: &str) -> Result<String, String> {
     let http = reqwest::Client::builder()
         .redirect(Policy::none())
         .build()
@@ -44,18 +46,24 @@ async fn consent(server: &str, cookie: &str, authorize: &str) -> Result<(), Stri
     let back = v["redirect"]
         .as_str()
         .ok_or(format!("consent refused: {v}"))?;
-    http.get(back).send().await.map_err(|e| e.to_string())?;
-    Ok(())
+    Ok(back.to_string())
 }
 
 /// Some(true) when it signed in (the window should reload).
-pub async fn sign_in(auth: Arc<Auth>) -> Option<bool> {
+pub async fn sign_in(app: tauri::AppHandle) -> Option<bool> {
+    use tauri::Manager;
+    let auth: Arc<Auth> = app.state::<crate::AppState>().auth.clone();
     let v = std::env::var("CMCP_DEV_SIGN_IN").ok()?;
     let (server, cookie) = v.split_once(' ')?;
     if auth.session().await.signed_in {
         return Some(false);
     }
-    let (_keep, rx) = tokio::sync::oneshot::channel();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    // Where the app's link handler sends com.cloudmailmcp.desktop: links (see lib.rs).
+    *app.state::<crate::AppState>()
+        .sign_in_events
+        .lock()
+        .unwrap() = Some(tx.clone());
     let (s, c) = (server.to_string(), cookie.to_string());
     let result = auth
         .sign_in(
@@ -63,8 +71,25 @@ pub async fn sign_in(auth: Arc<Auth>) -> Option<bool> {
             move |url| {
                 let url = url.to_string();
                 tauri::async_runtime::spawn(async move {
-                    if let Err(e) = consent(&s, &c, &url).await {
-                        eprintln!("dev sign-in: {e}");
+                    match consent(&s, &c, &url).await {
+                        Ok(link) => {
+                            // Hand the link to the system, as the browser does, so it comes back
+                            // through the app's registered scheme (the real path).
+                            #[cfg(target_os = "macos")]
+                            let opened = std::process::Command::new("open")
+                                .arg(&link)
+                                .status()
+                                .is_ok();
+                            #[cfg(not(target_os = "macos"))]
+                            let opened = false;
+                            if !opened {
+                                let _ = tx.send(SignInEvent::Callback(link));
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("dev sign-in: {e}");
+                            let _ = tx.send(SignInEvent::Cancel);
+                        }
                     }
                 });
                 Ok(())
@@ -72,6 +97,10 @@ pub async fn sign_in(auth: Arc<Auth>) -> Option<bool> {
             rx,
         )
         .await;
+    *app.state::<crate::AppState>()
+        .sign_in_events
+        .lock()
+        .unwrap() = None;
     match result {
         Ok(_) => Some(true),
         Err(e) => {

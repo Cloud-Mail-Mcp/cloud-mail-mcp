@@ -47,7 +47,7 @@
   "plugins": {
     "deep-link": {
       "desktop": {
-        "schemes": ["mailto"]
+        "schemes": ["mailto", "com.cloudmailmcp.desktop"]
       }
     },
     "updater": {

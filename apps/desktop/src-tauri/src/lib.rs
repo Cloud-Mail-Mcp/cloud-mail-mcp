@@ -11,7 +11,7 @@ pub mod auth;
 mod dev;
 mod notifier;
 
-use auth::{Auth, Session};
+use auth::{Auth, Session, SignInEvent};
 use std::sync::{Arc, Mutex};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -24,7 +24,8 @@ const TRAY_ID: &str = "main";
 
 struct AppState {
     auth: Arc<Auth>,
-    cancel_sign_in: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    /// The sign-in in progress: gets the browser's com.cloudmailmcp.desktop: link, or Cancel.
+    sign_in_events: Mutex<Option<tokio::sync::mpsc::UnboundedSender<SignInEvent>>>,
     notifier: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     /// mailto: links (and other "open this" requests) waiting for the window to pick them up.
     pending: Mutex<Vec<serde_json::Value>>,
@@ -63,7 +64,21 @@ fn queue_open(app: &AppHandle, target: serde_json::Value) {
 
 fn handle_urls(app: &AppHandle, urls: Vec<url::Url>) {
     for u in urls {
-        if u.scheme() == "mailto" {
+        #[cfg(debug_assertions)]
+        eprintln!("link: {}:", u.scheme());
+        if u.scheme() == auth::SCHEME {
+            // The browser handing a sign-in back.
+            if let Some(tx) = app
+                .state::<AppState>()
+                .sign_in_events
+                .lock()
+                .unwrap()
+                .as_ref()
+            {
+                let _ = tx.send(SignInEvent::Callback(u.to_string()));
+            }
+            show_main(app);
+        } else if u.scheme() == "mailto" {
             queue_open(app, serde_json::json!({ "mailto": u.as_str() }));
         }
     }
@@ -101,8 +116,8 @@ async fn sign_in(
     state: State<'_, AppState>,
     server: String,
 ) -> Result<Session, String> {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    *state.cancel_sign_in.lock().unwrap() = Some(tx);
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    *state.sign_in_events.lock().unwrap() = Some(tx);
     let opener = app.clone();
     let result = state
         .auth
@@ -117,7 +132,7 @@ async fn sign_in(
             rx,
         )
         .await;
-    *state.cancel_sign_in.lock().unwrap() = None;
+    *state.sign_in_events.lock().unwrap() = None;
     let s = result?;
     show_main(&app);
     start_notifier(&app);
@@ -126,8 +141,8 @@ async fn sign_in(
 
 #[tauri::command]
 fn cancel_sign_in(state: State<'_, AppState>) {
-    if let Some(tx) = state.cancel_sign_in.lock().unwrap().take() {
-        let _ = tx.send(());
+    if let Some(tx) = state.sign_in_events.lock().unwrap().take() {
+        let _ = tx.send(SignInEvent::Cancel);
     }
 }
 
@@ -255,7 +270,7 @@ pub fn run() {
             let config_dir = app.path().app_config_dir()?;
             app.manage(AppState {
                 auth: Arc::new(Auth::new(config_dir)),
-                cancel_sign_in: Mutex::new(None),
+                sign_in_events: Mutex::new(None),
                 notifier: Mutex::new(None),
                 pending: Mutex::new(vec![]),
             });
@@ -315,7 +330,7 @@ pub fn run() {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 #[cfg(debug_assertions)]
-                if dev::sign_in(handle.state::<AppState>().auth.clone()).await == Some(true) {
+                if dev::sign_in(handle.clone()).await == Some(true) {
                     if let Some(w) = handle.get_webview_window("main") {
                         let _ = w.eval("location.reload()");
                     }

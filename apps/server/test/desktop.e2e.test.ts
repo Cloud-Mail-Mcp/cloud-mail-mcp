@@ -66,13 +66,13 @@ const form = async (path: string, fields: Record<string, string>) => {
   return { status: r.status, body: (await r.json()) as Record<string, any> };
 };
 
-async function registerDesktop() {
+async function registerDesktop(redirect = "http://127.0.0.1/callback") {
   const r = await fetch(`${base}/oauth/register`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       client_name: "Cloud Mail MCP for Mac",
-      redirect_uris: ["http://127.0.0.1/callback"],
+      redirect_uris: [redirect],
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
       token_endpoint_auth_method: "none",
@@ -83,13 +83,13 @@ async function registerDesktop() {
 }
 
 /** The desktop sign-in: browser to /oauth/authorize, the person clicks Sign in, app gets tokens. */
-async function signIn(clientId: string, asCookie = cookie) {
+async function signIn(clientId: string, asCookie = cookie, redirectUri = REDIRECT) {
   const verifier = randomBytes(32).toString("base64url");
   const u = new URL(`${base}/oauth/authorize`);
   u.search = new URLSearchParams({
     response_type: "code",
     client_id: clientId,
-    redirect_uri: REDIRECT, // any port on loopback (RFC 8252)
+    redirect_uri: redirectUri, // loopback: any port (RFC 8252)
     code_challenge: createHash("sha256").update(verifier).digest("base64url"),
     code_challenge_method: "S256",
     scope: "account",
@@ -103,7 +103,10 @@ async function signIn(clientId: string, asCookie = cookie) {
   const info = await api("GET", `/oauth/requests/${id}`, undefined, { cookie: asCookie });
   assert.equal(info.request.kind, "account");
   assert.equal(info.request.clientName, "Cloud Mail MCP for Mac");
-  assert.equal(info.request.redirectHost, "127.0.0.1:53682");
+  assert.equal(
+    info.request.redirectHost,
+    redirectUri === REDIRECT ? "127.0.0.1:53682" : new URL(redirectUri).protocol.slice(0, -1),
+  );
   const { redirect } = await api(
     "POST",
     `/oauth/requests/${id}`,
@@ -117,7 +120,7 @@ async function signIn(clientId: string, asCookie = cookie) {
     client_id: clientId,
     code: back.searchParams.get("code") ?? "",
     code_verifier: verifier,
-    redirect_uri: REDIRECT,
+    redirect_uri: redirectUri,
   });
   assert.equal(t.status, 200, JSON.stringify(t.body));
   return t.body as { access_token: string; refresh_token: string; scope: string };
@@ -272,6 +275,36 @@ test("signed-in devices: listed, signed out from the panel or by the app itself"
     left.devices.filter((d: { name: string }) => d.name === "Cloud Mail MCP for Mac").length,
     0,
   );
+});
+
+test("sign in through the app's own scheme (hosts whose firewall refuses localhost URLs)", {
+  skip,
+}, async () => {
+  const appRedirect = "com.cloudmailmcp.desktop:/callback";
+  const clientId = await registerDesktop(appRedirect);
+  const t = await signIn(clientId, cookie, appRedirect);
+  assert.equal(t.scope, "account");
+  assert.equal(await status("/auth/me", t.access_token), 200);
+
+  // Only reverse-domain schemes with no host: not javascript:, data:, a bare word or a host form.
+  for (const bad of [
+    "javascript:alert(1)//x.y",
+    "data:text/html,x",
+    "myapp:/callback",
+    "com.example.app://evil.example/cb",
+    "com.example.app:/cb#frag",
+  ]) {
+    const r = await fetch(`${base}/oauth/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        client_name: "x",
+        redirect_uris: [bad],
+        token_endpoint_auth_method: "none",
+      }),
+    });
+    assert.equal(r.status, 400, bad);
+  }
 });
 
 test("sign in as yourself needs a loopback redirect and scope 'account' on its own", {

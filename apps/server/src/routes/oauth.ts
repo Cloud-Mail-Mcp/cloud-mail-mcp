@@ -11,6 +11,12 @@ import { z } from "zod";
 import type { AppDeps } from "../app";
 import { requireUser } from "../auth";
 
+/** Where the browser goes back to: a host, or a desktop app's own scheme (com.example.app). */
+const redirectTarget = (uri: string) => {
+  const u = new URL(uri);
+  return u.host || u.protocol.slice(0, -1);
+};
+
 /**
  * OAuth 2.1 for MCP clients. Paste https://<server>/mcp into Claude, ChatGPT, Claude Code, Cursor…;
  * the client discovers these endpoints from the 401 on /mcp, registers itself, and sends the user
@@ -163,7 +169,7 @@ export async function oauthRoutes(app: FastifyInstance, d: AppDeps) {
             clientName: r.clientName,
             clientId: r.clientId,
             clientKind: r.clientKind,
-            redirectHost: new URL(r.redirectUri).host,
+            redirectHost: redirectTarget(r.redirectUri),
           },
           user: { email: req.user.email, name: req.user.name, role: req.user.role },
         };
@@ -187,7 +193,7 @@ export async function oauthRoutes(app: FastifyInstance, d: AppDeps) {
           clientName: r.clientName,
           clientId: r.clientId,
           clientKind: r.clientKind,
-          redirectHost: new URL(r.redirectUri).host,
+          redirectHost: redirectTarget(r.redirectUri),
         },
         mailboxes,
         existing,

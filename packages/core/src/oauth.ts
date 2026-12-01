@@ -57,11 +57,14 @@ export const USER_ACCESS_PREFIX = "cmcp_ut_";
 export const USER_REFRESH_PREFIX = "cmcp_urt_";
 export const isUserAccessToken = (t: string) => t.startsWith(USER_ACCESS_PREFIX);
 const wantsAccount = (scope?: string) => !!scope?.split(/\s+/).includes(ACCOUNT_SCOPE);
-/** http://127.0.0.1:<port>/… style redirect: only an app on this computer can receive it. */
-const isLoopbackRedirect = (uri: string) => {
+/**
+ * A redirect only an app on this computer can receive: http://127.0.0.1:<port>/… (RFC 8252 §7.3)
+ * or the app's own reverse-domain scheme, com.example.app:/callback (§7.1).
+ */
+const isNativeRedirect = (uri: string) => {
   try {
     const u = new URL(uri);
-    return u.protocol === "http:" && LOOPBACK.has(u.hostname);
+    return (u.protocol === "http:" && LOOPBACK.has(u.hostname)) || isPrivateUseScheme(u);
   } catch {
     return false;
   }
@@ -94,12 +97,23 @@ export type GrantPreset = keyof typeof GRANT_PRESETS;
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 
-/** https anywhere, or http only on loopback (native apps like Claude Code). */
+/**
+ * A desktop app's own scheme, named after a domain it controls in reverse (com.example.app:),
+ * RFC 8252 §7.1. The dot rules out javascript:, data:, file: and the like. Hosting firewalls
+ * that refuse http://localhost URLs in a query string let these through.
+ */
+function isPrivateUseScheme(u: URL): boolean {
+  const scheme = u.protocol.slice(0, -1);
+  return /^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+$/.test(scheme) && !u.host;
+}
+
+/** https anywhere, http only on loopback, or a desktop app's own scheme (native apps). */
 export function validRedirectUri(uri: string): boolean {
   try {
     const u = new URL(uri);
     if (u.hash) return false;
     if (u.protocol === "https:") return true;
+    if (isPrivateUseScheme(u)) return true;
     return u.protocol === "http:" && LOOPBACK.has(u.hostname);
   } catch {
     return false;
@@ -352,10 +366,10 @@ export class OAuthService {
     const account = wantsAccount(p.scope);
     if (account && p.scope?.trim() !== ACCOUNT_SCOPE)
       return fail("invalid_scope", `Ask for "${ACCOUNT_SCOPE}" on its own.`);
-    if (account && !isLoopbackRedirect(p.redirect_uri))
+    if (account && !isNativeRedirect(p.redirect_uri))
       return fail(
         "invalid_scope",
-        "Signing in as yourself is only for apps on your computer (a loopback redirect).",
+        "Signing in as yourself is only for apps on your computer (a loopback or app-scheme redirect).",
       );
 
     this.sweep();

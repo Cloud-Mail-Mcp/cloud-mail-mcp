@@ -7,9 +7,10 @@ the app never talks to IMAP or SMTP itself.
 
 What the app adds to the panel:
 
-- **Sign-in through the browser.** OAuth with the `account` scope, a loopback redirect
-  (`http://127.0.0.1:<port>/callback`, RFC 8252) and PKCE. The refresh token is kept in the
-  Keychain. Each sign-in appears under Settings → Signed-in apps, where it can be signed out.
+- **Sign-in through the browser.** OAuth with the `account` scope and PKCE. The browser comes
+  back to the app through its own scheme, `com.cloudmailmcp.desktop:/callback` (RFC 8252 §7.1),
+  not a loopback address: many hosting firewalls refuse requests with an `http://127.0.0.1` URL
+  in them. The refresh token is kept in the Keychain. Each sign-in appears under Settings → Signed-in apps, where it can be signed out.
 - **New-mail notifications and the unread count** in the menu bar and on the Dock, also while the
   window is closed. They come from the live stream (`/api/v1/events`) and the change feed
   (`/api/v1/mail/changes`).
@@ -36,8 +37,15 @@ To try the app against a local test server, debug builds can approve the sign-in
 a browser session cookie from that server:
 
 ```sh
-CMCP_DEV_SIGN_IN='http://127.0.0.1:8787 cloud_mail_mcp_session=…' pnpm --filter @cloud-mail-mcp/desktop app:dev
+pnpm --filter @cloud-mail-mcp/desktop tauri build --debug --bundles app
+CMCP_DEV_SIGN_IN='http://127.0.0.1:8787 cloud_mail_mcp_session=…' \
+  "src-tauri/target/debug/bundle/macos/Cloud Mail MCP.app/Contents/MacOS/cloud-mail-mcp-desktop"
 ```
+
+It opens the link back through macOS, so it takes the same path as a real sign-in; that's why it
+needs the bundled app. Quit any other copy of the app first. Afterwards, run
+`lsregister -u` on the debug bundle so links go to the installed app again (`lsregister` is in
+`/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/`).
 
 Release builds don't contain this.
 

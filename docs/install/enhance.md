@@ -77,6 +77,7 @@ With auto deploy on, publishing a new release updates the `dist` branch. Enhance
 
 - **"Cloud Mail MCP needs Node.js 22.15 or newer"** in the log: choose a newer Node version in the Node.js app settings.
 - **"Port 3000 is already in use"**: choose another port in Enhance and use the same number in `--port`.
+- **403 from LiteSpeed when an app on your computer connects or signs in** (Claude Code, Cursor, older desktop app builds): the host's firewall (ModSecurity) refuses any request whose address contains a URL pointing at `localhost` or `127.0.0.1`, which these apps send as their return address. Claude on the web, ChatGPT and the Cloud Mail MCP desktop app don't use such addresses and aren't affected. To let local apps connect, ask your host (or, if you run the Enhance server, turn off that rule for this website); the rule is the "URL pointing at a local address" / SSRF check.
 - **404 from LiteSpeed (the site serves files like `/README.md` but `/` is a 404):** the worker process isn't running. Launch it (step 3), and check that the startup command isn't empty.
 - **502 / site unreachable:** make sure the port in the worker process matches the app's port (3000 by default).
 - **Can't stay signed in:** open the site over `https://` (Cloud Mail MCP marks login cookies secure when it listens on `0.0.0.0`).
