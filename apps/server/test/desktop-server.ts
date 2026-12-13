@@ -117,6 +117,8 @@ await add("Lakeside Cafe", "hello@example.com", "Old offer", "Last week only.", 
 });
 
 createServer(async (req, res) => {
+  // A test that waits long between requests would otherwise reuse a connection closed meanwhile.
+  res.setHeader("connection", "close");
   const u = new URL(req.url ?? "/", "http://x");
   const json = (v: unknown) =>
     res.setHeader("content-type", "application/json").end(JSON.stringify(v));

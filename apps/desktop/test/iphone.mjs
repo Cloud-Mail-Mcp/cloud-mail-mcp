@@ -70,7 +70,10 @@ async function until(what, fn, seconds = 120) {
   shot("failure");
   throw new Error(`Timed out: ${what}`);
 }
-const seen = async (path) => (await (await fetch(`${control}/seen`)).json()).includes(path);
+const seen = async (path) => {
+  const get = async () => (await fetch(`${control}/seen`)).json();
+  return (await get().catch(get)).includes(path); // once more if the connection broke
+};
 /** Report from inside the window: opens nothing, just asks the test server for `path`. */
 const report = (path) => `new Image().src = ${JSON.stringify(`${control}${path}`)};`;
 /** Wait in the window until `find` (an expression) gives something, then use it as `it`. */
