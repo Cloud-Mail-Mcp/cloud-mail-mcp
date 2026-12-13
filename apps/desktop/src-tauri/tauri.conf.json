@@ -51,7 +51,8 @@
     "deep-link": {
       "desktop": {
         "schemes": ["mailto", "com.cloudmailmcp.desktop"]
-      }
+      },
+      "mobile": [{ "scheme": ["com.cloudmailmcp.desktop"], "appLink": false }]
     },
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQ2MDZFQTI0OTMwNzU2MzgKUldRNFZnZVRKT29HUmlLdDZCbER6S2RIV3k4b0ozcnQzK1dpb0VqY3FOQXBYMmZHYVAydUoyNisK",

@@ -7,7 +7,8 @@
 #                               update themselves.
 #   Run workflow (manually)  →  build only; the files are attached to the run as artifacts.
 #
-# The Windows app is also installed and tried out on the build machine (apps/desktop/test/windows.mjs).
+# The Windows app is also installed and tried out on the build machine (apps/desktop/test/windows.mjs),
+# and the iPhone app in the simulator (apps/desktop/test/iphone.mjs).
 #
 # Desktop releases are never marked "latest": the server's installer and its update checks use the
 # repository's latest release.
@@ -33,15 +34,22 @@ on:
   push:
     tags: ["desktop-v*.*.*"]
   workflow_dispatch:
+    inputs:
+      only:
+        description: Which app to build
+        type: choice
+        options: [all, mac, windows, iphone]
+        default: all
 
 permissions:
   contents: write
 
 concurrency:
-  group: desktop-${{ github.ref }}
+  group: desktop-${{ github.ref }}-${{ inputs.only }}
 
 jobs:
   mac:
+    if: inputs.only == '' || inputs.only == 'all' || inputs.only == 'mac'
     runs-on: macos-latest
     timeout-minutes: 60
     outputs:
@@ -129,6 +137,7 @@ jobs:
           retention-days: 14
 
   windows:
+    if: inputs.only == '' || inputs.only == 'all' || inputs.only == 'windows'
     runs-on: windows-latest
     timeout-minutes: 90
     defaults:
@@ -232,6 +241,72 @@ jobs:
           path: screenshots/
           retention-days: 14
           if-no-files-found: ignore
+
+  # The iPhone app: tried out in the simulator (apps/desktop/test/iphone.mjs), then built for real
+  # phones. Not part of desktop releases: iPhone apps come from the App Store or TestFlight, which
+  # need Apple's signing, so this package can't be installed yet.
+  iphone:
+    if: inputs.only == 'all' || inputs.only == 'iphone'
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Tools
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          brew install -q xcodegen libimobiledevice postgresql@17
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/desktop/src-tauri/target
+          key: iphone-cargo-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock') }}
+          restore-keys: iphone-cargo-
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build for the simulator
+        run: |
+          # The test server is plain http on this machine; the real app only accepts https.
+          plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' \
+            apps/desktop/src-tauri/gen/apple/cloud-mail-mcp-desktop_iOS/Info.plist
+          pnpm --filter @cloud-mail-mcp/desktop tauri ios build --debug --target aarch64-sim --ci
+          git checkout apps/desktop/src-tauri/gen
+
+      - name: Try it out
+        run: |
+          pg="$(brew --prefix postgresql@17)/bin"
+          "$pg/initdb" -D "$RUNNER_TEMP/pg" -U postgres --auth=trust > /dev/null
+          "$pg/pg_ctl" -D "$RUNNER_TEMP/pg" -l "$RUNNER_TEMP/pg.log" -w start
+          export DATABASE_URL="postgres://postgres@127.0.0.1:5432/postgres"
+          (cd apps/server && node --import tsx test/desktop-server.ts > "$RUNNER_TEMP/server.out" 2> "$RUNNER_TEMP/server.log") &
+          for _ in $(seq 1 60); do grep -q '"cookie"' "$RUNNER_TEMP/server.out" && break; sleep 1; done
+          TEST_SERVER=$(grep '"cookie"' "$RUNNER_TEMP/server.out") || { cat "$RUNNER_TEMP/server.log"; exit 1; }
+          export TEST_SERVER
+          app=$(find apps/desktop/src-tauri/gen/apple/build -name '*.app' -maxdepth 3 | head -1)
+          node apps/desktop/test/iphone.mjs "$app" screenshots || { tail -60 "$RUNNER_TEMP/server.log"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iphone-screenshots
+          path: screenshots/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Build for iPhones
+        run: pnpm --filter @cloud-mail-mcp/desktop tauri ios build --no-sign --ci
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloud-mail-mcp-iphone-unsigned
+          path: apps/desktop/src-tauri/gen/apple/build/**/*.ipa
+          retention-days: 14
+          if-no-files-found: error
 
   publish:
     if: startsWith(github.ref, 'refs/tags/desktop-v')

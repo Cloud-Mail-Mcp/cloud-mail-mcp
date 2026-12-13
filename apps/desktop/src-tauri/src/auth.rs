@@ -14,7 +14,9 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, Mutex};
 
-pub const CLIENT_NAME: &str = if cfg!(target_os = "macos") {
+pub const CLIENT_NAME: &str = if cfg!(target_os = "ios") {
+    "Cloud Mail MCP for iPhone"
+} else if cfg!(target_os = "macos") {
     "Cloud Mail MCP for Mac"
 } else {
     "Cloud Mail MCP for Windows"

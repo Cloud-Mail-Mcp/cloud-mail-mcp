@@ -2,7 +2,8 @@ node_modules/
 dist/
 dist-desktop/
 apps/desktop/src-tauri/target/
-apps/desktop/src-tauri/gen/
+apps/desktop/src-tauri/gen/*
+!apps/desktop/src-tauri/gen/apple/
 .turbo/
 .env
 *.log

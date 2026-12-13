@@ -181,7 +181,7 @@ export function ChatPage() {
   }
 
   return (
-    <div className="flex h-full min-h-[600px] flex-col">
+    <div className="flex h-full flex-col md:min-h-[600px]">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold text-zinc-900 dark:text-zinc-50">Chat</h1>

@@ -1,30 +1,42 @@
-//! Cloud Mail MCP for Mac and Windows: a window onto your own Cloud Mail MCP server.
+//! Cloud Mail MCP for Mac, Windows and iPhone: a window onto your own Cloud Mail MCP server.
 //!
 //! The window runs the same panel as the server's /admin (built with `--mode desktop`), talking to
 //! the server's /api/v1 with this app's sign-in. It never talks to IMAP or SMTP itself; mail-host
 //! passwords stay on the server. This side adds what a browser tab can't: a sign-in kept in the
 //! Keychain (Windows: Credential Manager), new-mail notifications and the unread count while the
-//! window is closed, mailto: links, downloads and automatic updates.
+//! window is closed, mailto: links, downloads and automatic updates. (`desktop` and `mobile` are
+//! set by tauri-build. A phone has no tray, no second window and no updater, and iOS pauses the app
+//! in the background: there the unread count is kept while it's open.)
 
 pub mod auth;
+#[cfg(desktop)]
 #[cfg_attr(not(windows), allow(dead_code))]
 mod badge;
 #[cfg(debug_assertions)]
 mod dev;
 mod download;
 mod notifier;
+#[cfg(target_os = "ios")]
+mod share;
+#[cfg(desktop)]
 mod updates;
 
 use auth::{Auth, Session, SignInEvent};
 use std::sync::{Arc, Mutex};
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Emitter, Manager, State, WebviewWindowBuilder, WindowEvent, Wry};
+#[cfg(desktop)]
+use tauri::{
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    webview::NewWindowResponse,
+    WindowEvent, Wry,
+};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 
+#[cfg(desktop)]
 pub(crate) const TRAY_ID: &str = "main";
 /// Starting the app with this quits the one that is running (for scripts; used by the tests).
+#[cfg(desktop)]
 const QUIT_ARG: &str = "--quit";
 
 struct AppState {
@@ -44,15 +56,17 @@ struct AppState {
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
+        #[cfg(desktop)]
         let _ = w.unminimize();
         let _ = w.set_focus();
     }
 }
 
 /// Unread inbox mail: next to the menu-bar icon and on the Dock icon; on Windows on the taskbar
-/// button, and a dot on the icon next to the clock.
+/// button, and a dot on the icon next to the clock; on an iPhone on the app's icon.
 pub(crate) fn set_unread(app: &AppHandle, n: i64) {
     let window = app.get_webview_window("main");
+    #[cfg(desktop)]
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         let _ = tray.set_tooltip(Some(if n > 0 {
             format!("Cloud Mail MCP: {n} unread")
@@ -129,6 +143,7 @@ fn open_link(app: &AppHandle, url: &url::Url) {
 
 /// On Windows a link opened with the app arrives as a command-line argument, either of this
 /// process or of a second one that hands it over.
+#[cfg(desktop)]
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 fn urls_in(args: impl IntoIterator<Item = String>) -> Vec<url::Url> {
     args.into_iter()
@@ -222,7 +237,7 @@ fn pending_open(state: State<'_, AppState>) -> Vec<serde_json::Value> {
 }
 
 /// Save an attachment in Downloads (a unique name, never overwriting) and show it in Finder or
-/// File Explorer.
+/// File Explorer. On an iPhone: offer it in the share sheet (Save to Files, open in another app).
 #[tauri::command]
 async fn save_download(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
     let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
@@ -238,16 +253,33 @@ async fn save_download(app: AppHandle, request: tauri::ipc::Request<'_>) -> Resu
                 .map(|(_, n)| n.into_owned())
         })
         .unwrap_or_else(|| "attachment".into());
-    let dir = dirs::download_dir().ok_or("Couldn't find your Downloads folder.")?;
-    let path = download::save(&dir, &raw_name, data)?;
-    let _ = app.opener().reveal_item_in_dir(&path);
-    Ok(path.to_string_lossy().into_owned())
+    #[cfg(desktop)]
+    {
+        let dir = dirs::download_dir().ok_or("Couldn't find your Downloads folder.")?;
+        let path = download::save(&dir, &raw_name, data)?;
+        let _ = app.opener().reveal_item_in_dir(&path);
+        Ok(path.to_string_lossy().into_owned())
+    }
+    #[cfg(mobile)]
+    {
+        // Only the share sheet needs it: what was shared before is cleared first.
+        let dir = std::env::temp_dir().join("shared");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = download::save(&dir, &raw_name, data)?;
+        let shown = path.to_string_lossy().into_owned();
+        #[cfg(target_os = "ios")]
+        app.run_on_main_thread(move || share::file(&path))
+            .map_err(|e| e.to_string())?;
+        Ok(shown)
+    }
 }
 
 // ─────────── app ───────────
 
 /// The menu of the menu-bar (Windows: notification area) icon. `update`: a version that is
 /// downloaded and waiting (Windows).
+#[cfg(desktop)]
 pub(crate) fn tray_menu(app: &AppHandle, update: Option<&str>) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::with_items(
         app,
@@ -295,9 +327,77 @@ fn explain_tray_once(app: &AppHandle) {
     }
 }
 
+/// The window ("create": false in tauri.conf.json, to add the link handling here).
+fn create_window(app: &tauri::App) -> tauri::Result<()> {
+    let handle = app.handle().clone();
+    let window = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?;
+    #[cfg(desktop)]
+    let window = window.on_new_window(move |url, _| {
+        open_link(&handle, &url);
+        NewWindowResponse::Deny
+    });
+    // iOS has no new-window request; a link in an email arrives as an ordinary navigation.
+    #[cfg(mobile)]
+    let window = window.on_navigation(move |url| {
+        let own = matches!(url.scheme(), "tauri" | "about" | "blob" | "data")
+            || (cfg!(debug_assertions) && url.port() == Some(5174));
+        if !own {
+            open_link(&handle, url);
+        }
+        own
+    });
+    // Tauri's own file-drop handling keeps a page from using drag and drop on Windows
+    // (dragging messages to a folder).
+    #[cfg(windows)]
+    let window = window.disable_drag_drop_handler();
+    window.build()?;
+    Ok(())
+}
+
+/// Menu-bar icon: unread count, open the window, write a message, quit.
+#[cfg(desktop)]
+fn create_tray(app: &tauri::App) -> tauri::Result<()> {
+    let tray = TrayIconBuilder::with_id(TRAY_ID);
+    #[cfg(target_os = "macos")]
+    let tray = tray.icon_templated(tauri::include_image!("icons/tray.png"));
+    #[cfg(not(target_os = "macos"))]
+    let tray = tray.icon(tauri::include_image!("icons/32x32.png"));
+    tray.tooltip("Cloud Mail MCP")
+        .menu(&tray_menu(app.handle(), None)?)
+        // Windows: a click opens the window, a right-click the menu.
+        .show_menu_on_left_click(cfg!(target_os = "macos"))
+        .on_menu_event(|app, e| match e.id().as_ref() {
+            "open" => show_main(app),
+            "compose" => queue_open(app, serde_json::json!({ "mailto": "mailto:" })),
+            "update" => updates::quit(app, true),
+            "quit" => updates::quit(app, false),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, e| {
+            if let TrayIconEvent::DoubleClick {
+                button: MouseButton::Left,
+                ..
+            }
+            | TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = e
+            {
+                if !cfg!(target_os = "macos") {
+                    show_main(tray.app_handle());
+                }
+            }
+        })
+        .build(app)?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = builder
         // A second launch (on Windows also a link opened with the app) goes to the running app.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if argv.iter().any(|a| a == QUIT_ARG) {
@@ -313,6 +413,18 @@ pub fn run() {
             handle_urls(app, urls_in(argv));
             show_main(app);
         }))
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        // Closing the window keeps the app running (menu bar, notification area), so
+        // notifications continue.
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+                #[cfg(windows)]
+                explain_tray_once(window.app_handle());
+            }
+        });
+    let app = builder
         .plugin(tauri_plugin_deep_link::init())
         // Links are opened by open_link, also those inside emails, where no script may run.
         .plugin(
@@ -321,8 +433,8 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            #[cfg(desktop)]
             if std::env::args().any(|a| a == QUIT_ARG) {
                 std::process::exit(0); // nothing was running
             }
@@ -336,56 +448,12 @@ pub fn run() {
                 update: Mutex::new(None),
             });
 
-            // The window ("create": false in tauri.conf.json, to add the link handling here).
-            let handle = app.handle().clone();
-            let window = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
-                .on_new_window(move |url, _| {
-                    open_link(&handle, &url);
-                    NewWindowResponse::Deny
-                });
-            // Tauri's own file-drop handling keeps a page from using drag and drop on Windows
-            // (dragging messages to a folder).
-            #[cfg(windows)]
-            let window = window.disable_drag_drop_handler();
-            window.build()?;
-
-            // Menu-bar icon: unread count, open the window, write a message, quit.
-            let tray = TrayIconBuilder::with_id(TRAY_ID);
-            #[cfg(target_os = "macos")]
-            let tray = tray.icon_templated(tauri::include_image!("icons/tray.png"));
-            #[cfg(not(target_os = "macos"))]
-            let tray = tray.icon(tauri::include_image!("icons/32x32.png"));
-            tray.tooltip("Cloud Mail MCP")
-                .menu(&tray_menu(app.handle(), None)?)
-                // Windows: a click opens the window, a right-click the menu.
-                .show_menu_on_left_click(cfg!(target_os = "macos"))
-                .on_menu_event(|app, e| match e.id().as_ref() {
-                    "open" => show_main(app),
-                    "compose" => queue_open(app, serde_json::json!({ "mailto": "mailto:" })),
-                    "update" => updates::quit(app, true),
-                    "quit" => updates::quit(app, false),
-                    _ => {}
-                })
-                .on_tray_icon_event(|tray, e| {
-                    if let TrayIconEvent::DoubleClick {
-                        button: MouseButton::Left,
-                        ..
-                    }
-                    | TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } = e
-                    {
-                        if !cfg!(target_os = "macos") {
-                            show_main(tray.app_handle());
-                        }
-                    }
-                })
-                .build(app)?;
+            create_window(app)?;
+            #[cfg(desktop)]
+            create_tray(app)?;
 
             // Links opened with the app. While running, and the one that launched it.
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", mobile))]
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
                 let handle = app.handle().clone();
@@ -395,7 +463,7 @@ pub fn run() {
                     handle_urls(app.handle(), urls);
                 }
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(target_os = "macos", mobile)))]
             handle_urls(app.handle(), urls_in(std::env::args()));
 
             // Clicking a new-mail notification opens the message. (The Mac brings the app
@@ -431,20 +499,11 @@ pub fn run() {
             });
             #[cfg(debug_assertions)]
             tauri::async_runtime::spawn(dev::eval(app.handle().clone()));
+            #[cfg(desktop)]
             if !cfg!(debug_assertions) {
                 updates::watch(app.handle().clone());
             }
             Ok(())
-        })
-        // Closing the window keeps the app running (menu bar, notification area), so
-        // notifications continue.
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
-                #[cfg(windows)]
-                explain_tray_once(window.app_handle());
-            }
         })
         .invoke_handler(tauri::generate_handler![
             session,

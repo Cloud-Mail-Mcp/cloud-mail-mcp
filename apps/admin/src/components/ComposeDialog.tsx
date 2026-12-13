@@ -288,7 +288,7 @@ export function ComposeDialog({
           )}
           {err && <Alert tone="error" title={err} />}
         </div>
-        <div className="flex justify-end gap-2 border-t border-zinc-200 px-4 py-3 dark:border-zinc-800">
+        <div className="flex justify-end gap-2 border-t border-zinc-200 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] dark:border-zinc-800">
           <Button type="button" variant="ghost" onClick={onClose} disabled={!!busy}>
             Cancel
           </Button>

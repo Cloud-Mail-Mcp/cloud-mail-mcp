@@ -145,7 +145,8 @@ impl Notifier {
                 break;
             }
         }
-        if announce && !fresh.is_empty() {
+        // On a phone this only runs while the app is open, with the mail already on screen.
+        if announce && cfg!(desktop) && !fresh.is_empty() {
             self.announce(&fresh);
         }
         self.update_unread().await;

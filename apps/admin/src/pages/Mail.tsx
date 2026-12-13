@@ -548,7 +548,7 @@ function Reader({
           <button
             type="button"
             onClick={onClose}
-            className="mb-1 text-xs text-zinc-500 hover:underline lg:hidden"
+            className="-ml-1 mb-1 px-1 py-1.5 text-sm text-blue-600 hover:underline lg:hidden dark:text-blue-400"
           >
             ← Back to list
           </button>
@@ -1168,7 +1168,10 @@ export function MailPage() {
     .filter((f) => f.role === "inbox")
     .reduce((n, f) => n + f.unreadCount, 0);
 
+  // Phones: the folders slide in over the messages.
+  const [showFolders, setShowFolders] = useState(false);
   const pick = (v: View) => {
+    setShowFolders(false);
     setChecked(new Set());
     setAnchor(null);
     setRemoved(new Set());
@@ -1207,11 +1210,23 @@ export function MailPage() {
   }
 
   return (
-    <div className="flex h-full min-h-[600px]">
+    <div className="flex h-full md:min-h-[600px]">
       {/* Folders */}
+      {showFolders && (
+        <button
+          type="button"
+          aria-label="Close folders"
+          onClick={() => setShowFolders(false)}
+          className="fixed inset-0 z-40 bg-black/30 md:hidden"
+        />
+      )}
       <nav
         aria-label="Mailboxes"
-        className={`hidden w-60 shrink-0 overflow-y-auto border-r border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900 ${readingWide ? "" : "md:block"}`}
+        className={`shrink-0 overflow-y-auto border-r border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900 ${
+          showFolders
+            ? "fixed inset-y-0 left-0 z-50 w-72 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:static md:z-auto md:w-60 md:p-3"
+            : "hidden w-60"
+        } ${readingWide ? "md:hidden" : "md:block"}`}
       >
         <button
           type="button"
@@ -1404,6 +1419,25 @@ export function MailPage() {
           className="border-b border-zinc-200 p-3 dark:border-zinc-800"
         >
           <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setShowFolders(true)}
+              aria-label="Folders"
+              aria-expanded={showFolders}
+              className="shrink-0 rounded-md border border-zinc-300 px-2.5 text-zinc-700 md:hidden dark:border-zinc-700 dark:text-zinc-300"
+            >
+              <svg
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+                aria-hidden="true"
+                className="size-5"
+              >
+                <path d="M3 5.5h14M3 10h14M3 14.5h14" />
+              </svg>
+            </button>
             <input
               type="search"
               value={search}
@@ -1426,8 +1460,8 @@ export function MailPage() {
               {sentNote}
             </p>
           )}
-          <div className="mt-2 flex items-center justify-between gap-2">
-            <p className="min-w-0 truncate text-xs text-zinc-500">
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 md:flex-nowrap">
+            <p className="w-full min-w-0 truncate text-sm font-medium text-zinc-700 md:w-auto md:text-xs md:font-normal md:text-zinc-500 dark:text-zinc-300">
               {query
                 ? `Results for “${query}”${view.accountId ? ` in ${view.label.split(" · ")[0]}` : ""}`
                 : view.label}

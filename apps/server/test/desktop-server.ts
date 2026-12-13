@@ -62,6 +62,11 @@ const login = await fetch(`${server}/api/v1/auth/login`, {
   body: JSON.stringify({ email: EMAIL, password: PASSWORD }),
 });
 const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0];
+// A new database: say the setup wizard is done, or the app asks to finish that first.
+await fetch(`${server}/api/v1/setup/complete`, {
+  method: "POST",
+  headers: { cookie: `${cookie}` },
+});
 
 const one = async <T>(q: ReturnType<typeof sql>) =>
   ((await db.execute(q)) as unknown as Array<{ id: T }>)[0]?.id as T;
