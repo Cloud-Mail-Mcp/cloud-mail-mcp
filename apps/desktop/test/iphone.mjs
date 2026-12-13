@@ -8,7 +8,8 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -45,6 +46,20 @@ const appLog = () =>
     ...["spawn", U, "log", "show", "--last", "5m", "--info", "--debug", "--style", "compact"],
     ...["--predicate", 'processImagePath ENDSWITH "/Cloud Mail MCP"'],
   ]);
+/** Really tap a link in the app (iphone-tap/Tap.swift). */
+function tap(label) {
+  const dir = mkdtempSync(join(tmpdir(), "tap-"));
+  cpSync(join(import.meta.dirname, "iphone-tap"), dir, { recursive: true });
+  execFileSync("xcodegen", ["generate", "--quiet"], { cwd: dir });
+  execFileSync(
+    "xcodebuild",
+    [
+      ...["test", "-quiet", "-project", join(dir, "Tap.xcodeproj"), "-scheme", "Tap"],
+      ...["-destination", `id=${U}`, "-derivedDataPath", join(dir, "build")],
+    ],
+    { stdio: ["ignore", 2, 2], env: { ...process.env, TEST_RUNNER_LABEL: label } },
+  );
+}
 async function until(what, fn, seconds = 60) {
   const end = Date.now() + seconds * 1000;
   while (Date.now() < end) {
@@ -139,15 +154,17 @@ try {
   ok("folders, new message and settings open");
 
   // The same kind of frame the reader uses: no scripts inside. The link must leave the app.
+  const label = "Link in an email";
   start(
     script(
       `const f = document.createElement("iframe");
        f.sandbox = "allow-same-origin allow-popups allow-popups-to-escape-sandbox";
-       f.srcdoc = '<base target="_blank"><a href="${control}/clicked/email">link</a>';
-       await new Promise((r) => { f.onload = r; document.body.append(f); });
-       f.contentDocument.querySelector("a").click();`,
+       f.style = "position:fixed;z-index:99;top:200px;left:0;width:100%;height:200px;background:white";
+       f.srcdoc = '<base target="_blank"><a style="font-size:32px" href="${control}/clicked/email">${label}</a>';
+       document.body.append(f);`,
     ),
   );
+  tap(label);
   await until("the link in Safari", () => seen("/clicked/email"));
   await sleep(3000);
   shot("8-link-in-browser");

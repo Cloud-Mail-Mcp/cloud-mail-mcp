@@ -1,0 +1,20 @@
+# A real tap for test/iphone.mjs, which turns this into an Xcode project with xcodegen.
+name: Tap
+targets:
+  Tap:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources: [Tap.swift]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.cloudmailmcp.app.tap
+      GENERATE_INFOPLIST_FILE: YES
+      SWIFT_VERSION: "5.0"
+      CODE_SIGN_IDENTITY: "-"
+schemes:
+  Tap:
+    build:
+      targets:
+        Tap: [test]
+    test:
+      targets: [Tap]
