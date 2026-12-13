@@ -277,9 +277,9 @@ jobs:
           plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' \
             apps/desktop/src-tauri/gen/apple/cloud-mail-mcp-desktop_iOS/Info.plist
           # The project also covers simulators on Intel Macs; this Mac needs only its own kind.
-          echo 'EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64' > "$RUNNER_TEMP/sim.xcconfig"
-          XCODE_XCCONFIG_FILE="$RUNNER_TEMP/sim.xcconfig" \
-            pnpm --filter @cloud-mail-mcp/desktop tauri ios build --debug --target aarch64-sim --ci
+          sed -i '' 's/EXCLUDED_ARCHS\[sdk=iphoneos\*\]/EXCLUDED_ARCHS[sdk=iphone*]/' \
+            apps/desktop/src-tauri/gen/apple/cloud-mail-mcp-desktop.xcodeproj/project.pbxproj
+          pnpm --filter @cloud-mail-mcp/desktop tauri ios build --debug --target aarch64-sim --ci
           git checkout apps/desktop/src-tauri/gen
 
       - name: Try it out
