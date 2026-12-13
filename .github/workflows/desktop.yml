@@ -1,9 +1,13 @@
-# Builds Cloud Mail MCP for Mac (one universal app for Apple silicon and Intel) and publishes it.
+# Builds Cloud Mail MCP for Mac (one universal app for Apple silicon and Intel) and for Windows (a
+# setup .exe, x64; it also runs on Windows on Arm), and publishes them together.
 #
-#   push tag desktop-v0.1.0  →  GitHub release "Cloud Mail MCP for Mac 0.1.0" with the .dmg and the
-#                               update files, and the app's update feed (release "desktop-latest",
-#                               latest.json) points at it, so installed apps update themselves.
-#   Run workflow (manually)  →  build only; the .dmg is attached to the run as an artifact.
+#   push tag desktop-v0.1.0  →  GitHub release "Cloud Mail MCP desktop app 0.1.0" with the .dmg, the
+#                               setup .exe and the update files, and the app's update feed (release
+#                               "desktop-latest", latest.json) points at it, so installed apps
+#                               update themselves.
+#   Run workflow (manually)  →  build only; the files are attached to the run as artifacts.
+#
+# The Windows app is also installed and tried out on the build machine (apps/desktop/test/windows.mjs).
 #
 # Desktop releases are never marked "latest": the server's installer and its update checks use the
 # repository's latest release.
@@ -22,6 +26,7 @@
 #     APPLE_API_KEY_P8            App Store Connect API: the .p8 file's contents
 #   Without them the app is signed ad hoc (signingIdentity "-" in tauri.conf.json), which Apple
 #   silicon Macs need to run it at all; APPLE_SIGNING_IDENTITY replaces that when set.
+#   The Windows setup isn't signed yet: SmartScreen asks before it runs.
 name: Desktop
 
 on:
@@ -39,6 +44,9 @@ jobs:
   mac:
     runs-on: macos-latest
     timeout-minutes: 60
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      signed: ${{ steps.apple.outputs.signed }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -72,6 +80,7 @@ jobs:
       # Tauri signs whenever APPLE_CERTIFICATE is in the environment, even empty, so the Apple
       # variables are only set when the certificate secret exists.
       - name: Apple signing (when set up)
+        id: apple
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -84,8 +93,8 @@ jobs:
             echo "::warning::No Apple certificate: building an unsigned beta."
             exit 0
           fi
+          echo "signed=true" >> "$GITHUB_OUTPUT"
           {
-            echo "SIGNED=true"
             for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_API_ISSUER APPLE_API_KEY; do
               printf '%s<<__END__\n%s\n__END__\n' "$v" "${!v}"
             done
@@ -119,43 +128,166 @@ jobs:
           path: out/
           retention-days: 14
 
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add "$TARGET"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/desktop/src-tauri/target
+          key: desktop-cargo-windows-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock') }}
+          restore-keys: desktop-cargo-windows-
+      - run: pnpm install --frozen-lockfile
+
+      - name: Unit tests
+        working-directory: apps/desktop/src-tauri
+        run: |
+          mkdir -p ../../admin/dist-desktop
+          cargo test --target "$TARGET"
+
+      # The same app as an older version that looks for updates at the test server.
+      - name: Build an old version to update from
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          cat > "$RUNNER_TEMP/old.json" <<'JSON'
+          {
+            "version": "0.0.1",
+            "plugins": {
+              "updater": {
+                "endpoints": ["http://127.0.0.1:8899/update/latest.json"],
+                "dangerousInsecureTransportProtocol": true
+              }
+            }
+          }
+          JSON
+          pnpm --filter @cloud-mail-mcp/desktop tauri build --ci --target "$TARGET" --config "$(cygpath -m "$RUNNER_TEMP/old.json")"
+          mkdir -p "$RUNNER_TEMP/old"
+          mv "apps/desktop/src-tauri/target/$TARGET"/release/bundle/nsis/*-setup.exe "$RUNNER_TEMP/old/setup.exe"
+          rm -rf "apps/desktop/src-tauri/target/$TARGET/release/bundle"
+
+      - name: Build
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: pnpm --filter @cloud-mail-mcp/desktop tauri build --ci --target "$TARGET"
+
+      - name: Collect files
+        run: |
+          v=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
+          echo "V=$v" >> "$GITHUB_ENV"
+          b="apps/desktop/src-tauri/target/$TARGET/release/bundle/nsis"
+          mkdir -p out
+          cp "$b"/*-setup.exe "out/Cloud-Mail-MCP-$v-windows-setup.exe"
+          cp "$b"/*-setup.exe.sig "out/Cloud-Mail-MCP-$v-windows-setup.exe.sig"
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloud-mail-mcp-windows-${{ env.V }}
+          path: out/
+          retention-days: 14
+
+      - name: Install it, update it and try it out
+        env:
+          UPDATE_DIR: ${{ runner.temp }}/update
+        run: |
+          pwsh -Command 'Get-Service postgresql* | Set-Service -StartupType Manual -PassThru | Start-Service'
+          export DATABASE_URL="postgres://postgres:root@127.0.0.1:5432/postgres"
+          mkdir -p "$UPDATE_DIR" && cp "out/Cloud-Mail-MCP-$V-windows-setup.exe" "$UPDATE_DIR/setup.exe"
+          node -e '
+            const fs = require("fs");
+            const [v, dir] = process.argv.slice(1);
+            const signature = fs.readFileSync(`out/Cloud-Mail-MCP-${v}-windows-setup.exe.sig`, "utf8").trim();
+            fs.writeFileSync(`${dir}/latest.json`, JSON.stringify({ version: v, platforms: {
+              "windows-x86_64": { signature, url: "http://127.0.0.1:8899/update/setup.exe" } } }));
+          ' "$V" "$UPDATE_DIR"
+          (cd apps/server && node --import tsx test/desktop-server.ts > "$RUNNER_TEMP/server.out" 2> "$RUNNER_TEMP/server.log") &
+          for _ in $(seq 1 60); do grep -q '"cookie"' "$RUNNER_TEMP/server.out" && break; sleep 1; done
+          TEST_SERVER=$(grep '"cookie"' "$RUNNER_TEMP/server.out") || { cat "$RUNNER_TEMP/server.log"; exit 1; }
+          export TEST_SERVER
+          node apps/desktop/test/windows.mjs "$(cygpath -w "$RUNNER_TEMP/old/setup.exe")" "$V" screenshots || { tail -60 "$RUNNER_TEMP/server.log"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-screenshots
+          path: screenshots/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/desktop-v')
+    needs: [mac, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cloud-mail-mcp-*
+          path: out
+          merge-multiple: true
       - name: Publish
-        if: startsWith(github.ref, 'refs/tags/desktop-v')
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SIGNED: ${{ needs.mac.outputs.signed }}
+          V: ${{ needs.mac.outputs.version }}
         run: |
-          v="${{ steps.v.outputs.version }}"
+          v="$V"
           tag="$GITHUB_REF_NAME"
           base="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag"
           if [ "$SIGNED" = "true" ]; then
             how="Signed and notarized by Apple."
           else
-            how="Beta, not yet notarized by Apple, so macOS asks before the first start. On macOS 15 or newer: open the app, close the warning, then go to System Settings → Privacy & Security and choose **Open Anyway**. On older versions: right-click the app and choose **Open**."
+            how="Not yet notarized by Apple, so macOS asks before the first start. On macOS 15 or newer: open the app, close the warning, then go to System Settings → Privacy & Security and choose **Open Anyway**. On older versions: right-click the app and choose **Open**."
           fi
           cat > notes.md <<NOTES
-          Cloud Mail MCP for Mac $v: a window onto your own Cloud Mail MCP server, for Apple silicon and Intel Macs (macOS 11 or newer).
+          Cloud Mail MCP for Mac and Windows $v: a window onto your own Cloud Mail MCP server.
 
-          Download **Cloud-Mail-MCP-$v-mac.dmg**, open it and drag the app to Applications. $how
+          **Mac** (Apple silicon and Intel, macOS 11 or newer): download **Cloud-Mail-MCP-$v-mac.dmg**, open it and drag the app to Applications. $how
+
+          **Windows** (10 or 11): download **Cloud-Mail-MCP-$v-windows-setup.exe** and run it; it doesn't need an administrator. It isn't signed yet, so Windows may say it protected your PC: choose **More info**, then **Run anyway**.
 
           Sign in with your server's address; your browser handles the sign-in, and your mail passwords stay on your server. Installed apps update themselves.
           NOTES
-          gh release create "$tag" out/* --title "Cloud Mail MCP for Mac $v" --notes-file notes.md --latest=false
+          gh release create "$tag" out/* --title "Cloud Mail MCP desktop app $v" --notes-file notes.md --latest=false
 
           # The update feed installed apps check (a fixed URL; see tauri.conf.json).
           node -e '
             const fs = require("fs");
             const [v, base] = process.argv.slice(1);
-            const sig = fs.readFileSync(`out/Cloud-Mail-MCP-${v}-mac.app.tar.gz.sig`, "utf8").trim();
-            const entry = { signature: sig, url: `${base}/Cloud-Mail-MCP-${v}-mac.app.tar.gz` };
+            const entry = (file) => ({
+              signature: fs.readFileSync(`out/${file}.sig`, "utf8").trim(),
+              url: `${base}/${file}`,
+            });
+            const mac = entry(`Cloud-Mail-MCP-${v}-mac.app.tar.gz`);
+            const windows = entry(`Cloud-Mail-MCP-${v}-windows-setup.exe`);
             fs.writeFileSync("latest.json", JSON.stringify({
               version: v,
-              notes: `Cloud Mail MCP for Mac ${v}`,
+              notes: `Cloud Mail MCP desktop app ${v}`,
               pub_date: new Date().toISOString(),
-              platforms: { "darwin-aarch64": entry, "darwin-x86_64": entry },
+              platforms: { "darwin-aarch64": mac, "darwin-x86_64": mac, "windows-x86_64": windows },
             }, null, 2));
           ' "$v" "$base"
           gh release view desktop-latest >/dev/null 2>&1 || \
             gh release create desktop-latest --title "Desktop app update feed" \
-              --notes "Used by installed Cloud Mail MCP desktop apps to find updates. Download the app from the newest \"Cloud Mail MCP for Mac\" release instead." \
+              --notes "Used by installed Cloud Mail MCP desktop apps to find updates. Download the app from the newest \"Cloud Mail MCP desktop app\" release instead." \
               --latest=false --prerelease
           gh release upload desktop-latest latest.json --clobber

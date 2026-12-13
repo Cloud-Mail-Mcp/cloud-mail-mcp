@@ -2,11 +2,12 @@
   "name": "@cloud-mail-mcp/desktop",
   "version": "0.1.0",
   "private": true,
-  "description": "Cloud Mail MCP for Mac (and later Windows): a window onto your own Cloud Mail MCP server.",
+  "description": "Cloud Mail MCP for Mac and Windows: a window onto your own Cloud Mail MCP server.",
   "scripts": {
     "tauri": "tauri",
     "app:dev": "tauri dev",
-    "app:build": "tauri build --target universal-apple-darwin"
+    "app:build": "tauri build --target universal-apple-darwin",
+    "app:build:windows": "tauri build --target x86_64-pc-windows-msvc"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.13.0"

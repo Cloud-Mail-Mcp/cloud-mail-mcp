@@ -109,3 +109,16 @@ pub async fn sign_in(app: tauri::AppHandle) -> Option<bool> {
         }
     }
 }
+
+/// CMCP_DEV_EVAL='<javascript>' runs in the window a few seconds after the start, for trying what
+/// a click does without clicking.
+pub async fn eval(app: tauri::AppHandle) {
+    use tauri::Manager;
+    let Ok(js) = std::env::var("CMCP_DEV_EVAL") else {
+        return;
+    };
+    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.eval(js);
+    }
+}

@@ -14,6 +14,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Cloud Mail MCP",
         "width": 1400,
         "height": 880,
@@ -29,6 +30,8 @@
     "active": true,
     "targets": ["app", "dmg"],
     "createUpdaterArtifacts": true,
+    "publisher": "Cloud Mail MCP",
+    "homepage": "https://cloudmailmcp.com",
     "category": "public.app-category.productivity",
     "shortDescription": "Your mail, from your own Cloud Mail MCP server",
     "copyright": "Cloud Mail MCP contributors, AGPL-3.0",

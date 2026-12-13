@@ -3,7 +3,8 @@ import { setApiTransport } from "../lib/api";
 /**
  * The desktop app's native side (apps/desktop/src-tauri). The panel talks to it through Tauri's
  * global API (`withGlobalTauri`), so the web build needs no Tauri packages. The native side keeps
- * the sign-in: the refresh token lives in the macOS Keychain and never reaches this page.
+ * the sign-in: the refresh token lives in the Mac's Keychain or Windows' Credential Manager and never
+ * reaches this page.
  */
 interface TauriGlobal {
   core: {
@@ -37,7 +38,7 @@ export const desktop = {
       headers: { "x-file-name": encodeURIComponent(name) },
     }),
   /**
-   * mailto: links opened with the app (and the menu bar's New message). They wait on the native
+   * mailto: links opened with the app (and New message in the app's icon menu). They wait on the native
    * side until the window takes them, so one that launched the app isn't lost.
    */
   onOpen: (cb: (target: { mailto?: string; messageId?: number }) => void) => {

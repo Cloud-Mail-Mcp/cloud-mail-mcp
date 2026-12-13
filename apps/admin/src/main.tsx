@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-quer
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Redirect, Route, Router, Switch, useLocation } from "wouter";
+import { AskHost } from "./components/ask";
 import { Shell } from "./components/Shell";
 import { Spinner } from "./components/ui";
 import { connectDesktopServer, type DesktopSession, desktop } from "./desktop/bridge";
@@ -142,6 +143,7 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <Router base={DESKTOP ? "" : "/admin"}>{DESKTOP ? <DesktopApp /> : <App />}</Router>
+      <AskHost />
     </QueryClientProvider>
   </StrictMode>,
 );

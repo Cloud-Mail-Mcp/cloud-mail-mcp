@@ -2,7 +2,7 @@
 //!
 //! Listens to the server's live stream (GET /api/v1/events). On "mail" it asks
 //! GET /api/v1/mail/changes what changed and notifies about new unread mail in an inbox. The
-//! unread count (inboxes) goes on the menu-bar icon and the Dock. If the stream can't be held
+//! unread count (inboxes) goes on the menu-bar icon and the Dock (Windows: the taskbar). If the stream can't be held
 //! open (a proxy that buffers), it falls back to checking every minute.
 
 use crate::auth::Auth;
@@ -184,7 +184,12 @@ impl Notifier {
                 .clone()
                 .filter(|s| !s.is_empty())
                 .unwrap_or("(no subject)".into());
-            let _ = n.builder().title(from).body(subject).show();
+            let _ = n
+                .builder()
+                .title(from)
+                .body(subject)
+                .extra("messageId", m.id)
+                .show();
         }
     }
 

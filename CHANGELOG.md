@@ -17,6 +17,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Expand** (or press **E**) reads the open message across the whole page, with the folders and
   message list hidden; **Show list** brings them back. Mail remembers your choice.
 
+- Questions like "Permanently delete this message?" now appear in Cloud Mail MCP's own window
+  style instead of the browser's pop-up.
+
 ### Write new mail
 
 - **New message** in Mail (or press **C**): choose which mailbox it's from, add To, Cc and a

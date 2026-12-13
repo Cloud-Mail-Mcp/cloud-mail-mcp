@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearch } from "wouter";
+import { ask, tell } from "../components/ask";
 import {
   ComposeDialog,
   type ComposeDraft,
@@ -300,7 +301,7 @@ function MessageCard({
                           `/mail/messages/${m.id}/attachments/${a.id}`,
                           a.filename ?? "attachment",
                           e,
-                        ).catch((err) => window.alert((err as Error).message))
+                        ).catch((err) => tell("Couldn't download the file", (err as Error).message))
                       }
                       className="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 px-2.5 py-1 text-xs text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
                     >
@@ -362,17 +363,16 @@ function UnsubscribeButton({
           ? `Unsubscribe from ${sender} with their one-click link`
           : `Send ${sender} an unsubscribe email`
       }
-      onClick={() => {
-        if (
-          window.confirm(
-            `Unsubscribe from ${sender}?\n\n${
-              u.method === "one_click"
-                ? "Cloud Mail MCP will use the sender's one-click unsubscribe link."
-                : "Cloud Mail MCP will send the sender an unsubscribe email from this account."
-            }`,
-          )
-        )
-          onUnsubscribe();
+      onClick={async () => {
+        const yes = await ask({
+          title: `Unsubscribe from ${sender}?`,
+          body:
+            u.method === "one_click"
+              ? "Cloud Mail MCP will use the sender's one-click unsubscribe link."
+              : "Cloud Mail MCP will send the sender an unsubscribe email from this account.",
+          action: "Unsubscribe",
+        });
+        if (yes) onUnsubscribe();
       }}
     >
       Unsubscribe
@@ -829,11 +829,14 @@ export function MailPage() {
   const viewFolder = (foldersQ.data?.folders ?? []).find((f) => String(f.id) === view.folder);
   const inTrash = viewFolder?.role === "trash";
   const inSpam = viewFolder?.role === "spam";
-  const confirmErase = (n: number) =>
+  const confirmErase = async (n: number) =>
     !inTrash ||
-    window.confirm(
-      `Permanently delete ${n === 1 ? "this message" : `${n} messages`}? They're already in Trash, so this can't be undone.`,
-    );
+    (await ask({
+      title: `Permanently delete ${n === 1 ? "this message" : `${n} messages`}?`,
+      body: `${n === 1 ? "It's" : "They're"} already in Trash, so this can't be undone.`,
+      action: "Delete permanently",
+      danger: true,
+    }));
 
   /** Change rows in every cached list at once (instant feedback before the server confirms). */
   const patchRows = (ids: number[], patch: Partial<MessageSummary>) => {
@@ -884,7 +887,7 @@ export function MailPage() {
     opts: { blockSender?: boolean } = {},
   ) => {
     if (!ids.length) return;
-    if (kind === "trash" && !confirmErase(ids.length)) return;
+    if (kind === "trash" && !(await confirmErase(ids.length))) return;
     const removes =
       kind === "archive" ||
       kind === "trash" ||
@@ -1029,7 +1032,7 @@ export function MailPage() {
       const t = e.target as HTMLElement | null;
       if (t?.closest("input, textarea, select, [contenteditable=''], [contenteditable='true']"))
         return;
-      if (document.querySelector("[role='dialog']")) return; // a dialog has the keyboard
+      if (document.querySelector("[role='dialog'], dialog[open]")) return; // a dialog has the keyboard
       if (e.key === "c") {
         e.preventDefault();
         setComposing(emptyDraft);

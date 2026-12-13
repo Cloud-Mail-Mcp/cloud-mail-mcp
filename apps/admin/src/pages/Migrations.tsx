@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "wouter";
+import { ask } from "../components/ask";
 import {
   Alert,
   Button,
@@ -465,13 +466,13 @@ function MigrationCard({ m, accounts }: { m: Migration; accounts: AccountSummary
           <Button
             variant="ghost"
             disabled={busy}
-            onClick={() => {
-              if (
-                window.confirm(
-                  "Remove this migration from the list? Mail that was already copied stays where it is.",
-                )
-              )
-                remove.mutate();
+            onClick={async () => {
+              const yes = await ask({
+                title: "Remove this migration from the list?",
+                body: "Mail that was already copied stays where it is.",
+                action: "Remove",
+              });
+              if (yes) remove.mutate();
             }}
           >
             Remove

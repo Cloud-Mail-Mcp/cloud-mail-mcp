@@ -3,8 +3,8 @@
 //! The browser does the sign-in (the app never sees the password): authorization code + PKCE,
 //! coming back to the app through its own scheme, com.cloudmailmcp.desktop:/callback (RFC 8252
 //! §7.1). Not a loopback redirect: hosting firewalls commonly refuse requests that carry an
-//! http://127.0.0.1 URL. The refresh token lives in the Keychain; the access token only in
-//! memory. Refresh tokens rotate, so refreshes are serialized behind one lock.
+//! http://127.0.0.1 URL. The refresh token lives in the Keychain (Windows: Credential
+//! Manager); the access token only in memory. Refresh tokens rotate, so refreshes are serialized behind one lock.
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{Deserialize, Serialize};
@@ -18,6 +18,12 @@ pub const CLIENT_NAME: &str = if cfg!(target_os = "macos") {
     "Cloud Mail MCP for Mac"
 } else {
     "Cloud Mail MCP for Windows"
+};
+/// Where the system keeps the sign-in, as the person knows it.
+const KEYCHAIN_NAME: &str = if cfg!(windows) {
+    "Windows Credential Manager"
+} else {
+    "the Keychain"
 };
 const KEYCHAIN_SERVICE: &str = "com.cloudmailmcp.desktop";
 /// The app's own URL scheme (registered with the system in tauri.conf.json, deep-link plugin).
@@ -100,9 +106,9 @@ pub fn saved_refresh(server: &str) -> Option<String> {
 }
 fn save_refresh(server: &str, token: &str) -> Result<(), String> {
     keychain(server)
-        .ok_or("Couldn't open the Keychain.")?
+        .ok_or_else(|| format!("Couldn't open {KEYCHAIN_NAME}."))?
         .set_password(token)
-        .map_err(|e| format!("Couldn't save your sign-in in the Keychain: {e}"))
+        .map_err(|e| format!("Couldn't save your sign-in in {KEYCHAIN_NAME}: {e}"))
 }
 fn forget_refresh(server: &str) {
     if let Some(k) = keychain(server) {
