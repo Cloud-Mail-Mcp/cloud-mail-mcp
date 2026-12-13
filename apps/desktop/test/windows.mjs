@@ -70,10 +70,14 @@ function reg(key, name = "") {
 }
 const running = () =>
   Number(ps("@(Get-Process cloud-mail-mcp-desktop -ErrorAction SilentlyContinue).Count"));
+/** By title: the process also has helper windows that count as visible but show nothing. */
 const windowShown = () =>
-  ps(
-    "(Get-Process cloud-mail-mcp-desktop | Where-Object { $_.MainWindowHandle -ne 0 } | Measure-Object).Count",
-  ) !== "0";
+  ps(`
+    Add-Type -Namespace Win -Name Api -MemberDefinition '
+      [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
+      [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);'
+    [Win.Api]::IsWindowVisible([Win.Api]::FindWindow([NullString]::Value, "Cloud Mail MCP"))`) ===
+  "True";
 /** The whole desktop, as the person sees it. */
 const desktopShot = (name) =>
   ps(

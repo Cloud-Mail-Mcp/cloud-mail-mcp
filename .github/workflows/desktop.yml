@@ -276,7 +276,10 @@ jobs:
           # The test server is plain http on this machine; the real app only accepts https.
           plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' \
             apps/desktop/src-tauri/gen/apple/cloud-mail-mcp-desktop_iOS/Info.plist
-          pnpm --filter @cloud-mail-mcp/desktop tauri ios build --debug --target aarch64-sim --ci
+          # The project also covers simulators on Intel Macs; this Mac needs only its own kind.
+          echo 'EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64' > "$RUNNER_TEMP/sim.xcconfig"
+          XCODE_XCCONFIG_FILE="$RUNNER_TEMP/sim.xcconfig" \
+            pnpm --filter @cloud-mail-mcp/desktop tauri ios build --debug --target aarch64-sim --ci
           git checkout apps/desktop/src-tauri/gen
 
       - name: Try it out

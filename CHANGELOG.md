@@ -20,6 +20,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Questions like "Permanently delete this message?" now appear in Cloud Mail MCP's own window
   style instead of the browser's pop-up.
 
+### On a phone
+
+- **Mail folders are reachable on a phone.** The admin panel hid them on small screens, so only the
+  inbox could be read. The button next to the search field now opens them.
+- The main pages are in a bar at the bottom of the screen, with the rest under **More**.
+
 ### Write new mail
 
 - **New message** in Mail (or press **C**): choose which mailbox it's from, add To, Cc and a

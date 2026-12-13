@@ -6,7 +6,7 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["**", "!**/drizzle/meta", "!**/deploy/panels/easypanel"]
+    "includes": ["**", "!**/drizzle/meta", "!**/deploy/panels/easypanel", "!**/src-tauri/gen"]
   },
   "formatter": {
     "indentStyle": "space",

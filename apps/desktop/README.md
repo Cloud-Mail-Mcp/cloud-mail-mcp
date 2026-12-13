@@ -1,6 +1,6 @@
-# Cloud Mail MCP for Mac and Windows
+# Cloud Mail MCP for Mac, Windows and iPhone
 
-A desktop window onto your own Cloud Mail MCP server, built with [Tauri 2](https://tauri.app).
+A window onto your own Cloud Mail MCP server, built with [Tauri 2](https://tauri.app).
 It runs the same panel as the server's `/admin` (`apps/admin`, built with `--mode desktop`) and
 talks to the server's `/api/v1` as the person who signed in. Mail passwords stay on the server;
 the app never talks to IMAP or SMTP itself.
@@ -23,6 +23,30 @@ What the app adds to the panel:
 - **Updates** install themselves from GitHub Releases (the `desktop-latest` feed). On Windows the
   installer has to close the app, so a downloaded update waits until the person quits or chooses
   **Restart to update** in the icon's menu.
+
+## iPhone
+
+The iPhone app is the same code and the same panel (which has a phone layout). What a phone can't do
+is left out with `#[cfg(desktop)]`: the tray icon, the updater, starting only once. What differs:
+
+- iOS pauses apps in the background, so there are **no new-mail notifications** yet. They would need
+  Apple's push service, and with it a relay: a self-hosted server can't hold the app's push key.
+- Attachments go to the share sheet (Save to Files, open in another app) instead of Downloads.
+- `mailto:` links stay with Apple's Mail; another default mail app needs a permission from Apple.
+
+The Xcode project is in `src-tauri/gen/apple`; `project.yml` is its source (`xcodegen`), and
+`tauri.ios.conf.json` has the app's id, `com.cloudmailmcp.app`. Building needs Xcode (opened once, so
+it can finish its own setup), `rustup target add aarch64-apple-ios aarch64-apple-ios-sim` (Intel Macs:
+`x86_64-apple-ios` for the simulator) and `brew install xcodegen cocoapods libimobiledevice`:
+
+```sh
+cd apps/desktop
+pnpm tauri ios dev                # in the simulator, with the panel's dev server
+pnpm tauri ios build --open       # opens Xcode: pick your team under Signing, then run it on a phone
+```
+
+The Desktop workflow (`only: iphone`) signs in and reads mail in the simulator
+(`test/iphone.mjs`, with screenshots) and builds an unsigned package.
 
 ## Build and run
 
