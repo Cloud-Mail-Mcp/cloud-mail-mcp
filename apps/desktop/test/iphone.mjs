@@ -60,10 +60,11 @@ function tap(label) {
     { stdio: ["ignore", 2, 2], env: { ...process.env, TEST_RUNNER_LABEL: label } },
   );
 }
-async function until(what, fn, seconds = 60) {
+async function until(what, fn, seconds = 120) {
   const end = Date.now() + seconds * 1000;
   while (Date.now() < end) {
     if (await fn()) return;
+    if (await seen("/clicked/error")) throw new Error(`A script in the window failed: ${what}`);
     await sleep(500);
   }
   shot("failure");
@@ -72,11 +73,23 @@ async function until(what, fn, seconds = 60) {
 const seen = async (path) => (await (await fetch(`${control}/seen`)).json()).includes(path);
 /** Report from inside the window: opens nothing, just asks the test server for `path`. */
 const report = (path) => `new Image().src = ${JSON.stringify(`${control}${path}`)};`;
-/** Click the last visible button or link with this text (or label). */
-const click = (text) => `{
-  const all = [...document.querySelectorAll("button, a")].filter((e) => e.getClientRects().length);
-  all.filter((e) => [e.textContent.trim(), e.getAttribute("aria-label")].includes(${JSON.stringify(text)})).at(-1).click();
-}`;
+/** Wait in the window until `find` (an expression) gives something, then use it as `it`. */
+const when = (what, find, then = "") => `await (async () => {
+  for (let i = 0; i < 180; i++) {
+    const it = ${find};
+    if (it) { ${then}; return; }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(${JSON.stringify(`never appeared: ${what}`)});
+})();`;
+/** Click the last visible button or link with this text (or label), once it's there. */
+const click = (text) =>
+  when(
+    text,
+    `[...document.querySelectorAll("button, a")].filter((e) => e.getClientRects().length &&
+       [e.textContent.trim(), e.getAttribute("aria-label")].includes(${JSON.stringify(text)})).at(-1)`,
+    "it.click()",
+  );
 const wait = (ms) => `await new Promise((r) => setTimeout(r, ${ms}));`;
 const script = (...lines) =>
   `(async () => { ${lines.join("\n")} })().catch((e) => { ${report("/clicked/error")} console.error(e); })`;
@@ -98,6 +111,7 @@ try {
 
   start(
     script(
+      when("the server field", `document.getElementById("server")`),
       `const i = document.getElementById("server");
        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(i, ${JSON.stringify(server)});
        i.dispatchEvent(new Event("input", { bubbles: true }));
@@ -130,8 +144,8 @@ try {
   start(
     script(
       click("Mail"),
-      wait(2000),
-      `if (document.body.innerText.includes("Lunch Thursday?")) ${report("/clicked/mail")}`,
+      when("the mail", `document.body?.innerText.includes("Lunch Thursday?")`),
+      report("/clicked/mail"),
     ),
   );
   await until("the mail, still signed in", () => seen("/clicked/mail"));
@@ -157,6 +171,7 @@ try {
   const label = "Link in an email";
   start(
     script(
+      when("the mail", `document.body?.innerText.includes("Lunch Thursday?")`),
       `const f = document.createElement("iframe");
        f.sandbox = "allow-same-origin allow-popups allow-popups-to-escape-sandbox";
        f.style = "position:fixed;z-index:99;top:200px;left:0;width:100%;height:200px;background:white";
