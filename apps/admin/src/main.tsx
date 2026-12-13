@@ -108,7 +108,7 @@ function App({ desktopServer }: { desktopServer?: string }) {
         <Route path="/audit" component={AuditPage} />
         <Route path="/migrations" component={MigrationsPage} />
         <Route>
-          <Redirect to="/accounts" />
+          <Redirect to={DESKTOP ? "/mail" : "/accounts"} />
         </Route>
       </Switch>
     </Shell>

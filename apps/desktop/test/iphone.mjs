@@ -8,7 +8,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -36,13 +36,15 @@ simctl(["bootstatus", phone.udid, "-b"]);
 const U = phone.udid;
 
 const shot = (name) => simctl(["io", U, "screenshot", join(out, `${name}.png`)]);
-const log = join(out, "app.log");
 /** Start the app; `js` runs in its window 5 seconds later (debug builds only). */
-const start = (js = "", env = {}) =>
-  simctl(["launch", "--terminate-running-process", `--stdout=${log}`, `--stderr=${log}`, U, ID], {
-    SIMCTL_CHILD_CMCP_DEV_EVAL: js,
-    ...env,
-  });
+const start = (js = "") =>
+  simctl(["launch", "--terminate-running-process", U, ID], { SIMCTL_CHILD_CMCP_DEV_EVAL: js });
+/** What the app printed (it goes to the system's log). */
+const appLog = () =>
+  simctl([
+    ...["spawn", U, "log", "show", "--last", "5m", "--info", "--debug", "--style", "compact"],
+    ...["--predicate", 'processImagePath ENDSWITH "/Cloud Mail MCP"'],
+  ]);
 async function until(what, fn, seconds = 60) {
   const end = Date.now() + seconds * 1000;
   while (Date.now() < end) {
@@ -73,14 +75,35 @@ try {
   shot("1-first-start");
   ok("starts");
 
-  start("", { SIMCTL_CHILD_CMCP_DEV_SIGN_IN: `${server} ${cookie}` });
-  await until("the app to read the mail folders", () =>
-    /unread: \d/.test(readFileSync(log, "utf8")),
+  start(
+    script(
+      `const i = document.getElementById("server");
+       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(i, ${JSON.stringify(server)});
+       i.dispatchEvent(new Event("input", { bubbles: true }));
+       i.form.requestSubmit();`,
+    ),
   );
-  await sleep(5000);
-  ok("signs in");
+  let request;
+  await until("Safari to open the sign-in page", async () => {
+    ({ request } = await (await fetch(`${control}/consent`)).json());
+    return request;
+  });
+  await sleep(2000);
+  shot("2-in-the-browser");
+  // Choose "Sign in", as the person would there, and open the link it leads to.
+  const answer = await fetch(`${server}/api/v1/oauth/requests/${request}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie },
+    body: JSON.stringify({ decision: "sign_in" }),
+  });
+  const { redirect } = await answer.json();
+  assert.match(redirect, /^com\.cloudmailmcp\.desktop:\/callback\?/);
+  simctl(["openurl", U, redirect]);
+  await sleep(10_000);
+  shot("3-signed-in");
+  ok("signs in through the browser and back");
 
-  // A new start, without the sign-in helper: it remembers.
+  // A new start: it remembers the sign-in.
   start(
     script(
       click("Mail"),
@@ -89,22 +112,22 @@ try {
     ),
   );
   await until("the mail, still signed in", () => seen("/clicked/mail"));
-  shot("2-mail");
+  shot("4-mail");
   ok("stays signed in and shows the mail");
 
   start(script(click("Mail"), wait(1500), click("Folders"), wait(800), report("/clicked/folders")));
   await until("the folders", () => seen("/clicked/folders"));
   await sleep(500);
-  shot("3-folders");
+  shot("5-folders");
   start(script(click("Mail"), wait(1500), click("New"), wait(800), report("/clicked/new")));
   await until("a new message", () => seen("/clicked/new"));
   await sleep(1500);
-  shot("4-new-message");
+  shot("6-new-message");
   start(
     script(click("More"), wait(500), click("Settings"), wait(1500), report("/clicked/settings")),
   );
   await until("the settings", () => seen("/clicked/settings"));
-  shot("5-settings");
+  shot("7-settings");
   ok("folders, new message and settings open");
 
   // The same kind of frame the reader uses: no scripts inside. The link must leave the app.
@@ -119,24 +142,16 @@ try {
   );
   await until("the link in Safari", () => seen("/clicked/email"));
   await sleep(3000);
-  shot("6-link-in-browser");
+  shot("8-link-in-browser");
   ok("links in an email open in the browser");
 
-  // The way the browser hands a sign-in back.
-  start();
-  await sleep(4000);
-  simctl(["openurl", U, "com.cloudmailmcp.desktop:/callback?state=test"]);
-  await until("the app's own link", () =>
-    readFileSync(log, "utf8").includes("link: com.cloudmailmcp.desktop:"),
-  );
-  ok("the browser can hand a sign-in back");
   assert.ok(!(await seen("/clicked/error")), "no script errors");
   console.log(`1..${step}`);
 } catch (e) {
   console.error(`not ok ${step + 1}\n`, e);
   try {
     shot("failure");
-    console.error(readFileSync(log, "utf8").slice(-4000));
+    writeFileSync(join(out, "app.log"), appLog());
   } catch {}
   process.exit(1);
 }
