@@ -8,7 +8,8 @@
  * Prints {"server","control","cookie"} on one line, then runs until killed. `control` is a second
  * address for the test: /add?from=&subject= adds a new unread message, /consent gives the newest
  * sign-in request, /clicked/… answers (and remembers) a page opened in a browser, /seen lists
- * those, and /update/… serves the files in UPDATE_DIR.
+ * those (and /signed-in, once an app has used its own sign-in), and /update/… serves the files in
+ * UPDATE_DIR.
  */
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -35,12 +36,15 @@ const { app } = await buildApp({
   logger: false,
 });
 
+const seen: string[] = [];
 let consent: string | null = null;
 app.addHook("onResponse", async (req, rep) => {
   console.error(`${req.method} ${req.url.split("?")[0]} ${rep.statusCode}`);
   const to = String(rep.getHeader("location") ?? "");
   if (to.includes("/connect?request="))
     consent = new URL(to, "http://x").searchParams.get("request");
+  if (req.headers.authorization?.startsWith("Bearer ") && rep.statusCode === 200)
+    seen.push("/signed-in");
 });
 await app.listen({ host: "127.0.0.1", port: PORT });
 const server = `http://127.0.0.1:${PORT}`;
@@ -112,7 +116,6 @@ await add("Lakeside Cafe", "hello@example.com", "Old offer", "Last week only.", 
   folder: trash,
 });
 
-const seen: string[] = [];
 createServer(async (req, res) => {
   const u = new URL(req.url ?? "/", "http://x");
   const json = (v: unknown) =>

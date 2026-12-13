@@ -70,6 +70,12 @@ let step = 0;
 const ok = (what) => console.log(`ok ${++step} - ${what}`);
 try {
   simctl(["install", U, app]);
+  // iOS asks "Open in Cloud Mail MCP?" before a link goes to the app, and simctl can't tap: answer
+  // it ahead, for links opened by simctl on this simulator.
+  simctl([
+    ...["spawn", U, "defaults", "write", "com.apple.launchservices.schemeapproval"],
+    ...["com.apple.CoreSimulator.CoreSimulatorBridge-->com.cloudmailmcp.desktop", ID],
+  ]);
   start();
   await sleep(12_000);
   shot("1-first-start");
@@ -98,8 +104,10 @@ try {
   });
   const { redirect } = await answer.json();
   assert.match(redirect, /^com\.cloudmailmcp\.desktop:\/callback\?/);
+  assert.ok(!(await seen("/signed-in")), "not signed in before the link comes back");
   simctl(["openurl", U, redirect]);
-  await sleep(10_000);
+  await until("the app to use its sign-in", () => seen("/signed-in"));
+  await sleep(4000);
   shot("3-signed-in");
   ok("signs in through the browser and back");
 

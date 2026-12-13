@@ -272,6 +272,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       - name: Build for the simulator
+        id: simulator
         run: |
           # The test server is plain http on this machine; the real app only accepts https.
           plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' \
@@ -302,9 +303,12 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+      # Also after a failed try-out, to see both results in one run (the job still fails).
       - name: Build for iPhones
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
         run: pnpm --filter @cloud-mail-mcp/desktop tauri ios build --no-sign --ci
       - uses: actions/upload-artifact@v4
+        if: ${{ success() }}
         with:
           name: cloud-mail-mcp-iphone-unsigned
           path: apps/desktop/src-tauri/gen/apple/build/**/*.ipa
