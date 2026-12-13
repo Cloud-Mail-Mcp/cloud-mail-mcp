@@ -13,7 +13,7 @@ import {
   RadioGroup,
   Spinner,
 } from "../components/ui";
-import { type ApiError, api } from "../lib/api";
+import { type ApiError, api, serverOrigin } from "../lib/api";
 import { getPath, type Obj, setPath } from "../lib/config";
 
 interface PublicSetting {
@@ -320,7 +320,7 @@ export function GeneralCard({ onSaved, saveLabel = "Save" }: CardProps = {}) {
             <Input
               id="purl"
               type="url"
-              placeholder={window.location.origin}
+              placeholder={serverOrigin()}
               value={url}
               onChange={(e) => s.set("publicUrl", e.target.value)}
             />

@@ -160,16 +160,34 @@ try {
   shot("4-mail");
   ok("stays signed in and shows the mail");
 
-  start(script(click("Mail"), wait(1500), click("Folders"), wait(800), report("/clicked/folders")));
+  start(
+    script(
+      click("Mail"),
+      wait(1500),
+      click("Folders"),
+      when("the folders", `document.body.innerText.includes("New folder")`),
+      report("/clicked/folders"),
+    ),
+  );
   await until("the folders", () => seen("/clicked/folders"));
-  await sleep(500);
+  await sleep(4000);
   shot("5-folders");
   start(script(click("Mail"), wait(1500), click("New"), wait(800), report("/clicked/new")));
   await until("a new message", () => seen("/clicked/new"));
   await sleep(1500);
   shot("6-new-message");
   start(
-    script(click("More"), wait(500), click("Settings"), wait(1500), report("/clicked/settings")),
+    script(
+      click("More"),
+      wait(500),
+      click("Settings"),
+      when(
+        "the server's address",
+        `document.getElementById("purl")?.placeholder === ${JSON.stringify(server)}`,
+      ),
+      wait(1000),
+      report("/clicked/settings"),
+    ),
   );
   await until("the settings", () => seen("/clicked/settings"));
   shot("7-settings");

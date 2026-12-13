@@ -22,6 +22,7 @@ import {
   type Grant,
   relTime,
   type SendPolicy,
+  serverOrigin,
 } from "../lib/api";
 
 const SCOPE_LABELS: Array<[string, string, string]> = [
@@ -51,14 +52,14 @@ export const PRESETS: Record<string, { label: string; scopes: string[]; sendPoli
     },
   };
 
-/** MCP endpoint: the configured public URL (Settings → Server), or this browser's origin. */
+/** MCP endpoint: the configured public URL (Settings → Server), or the address this panel uses. */
 function useMcpUrl() {
   const q = useQuery({
     queryKey: ["settings", "general"],
     queryFn: () => api<{ value: { publicUrl?: string } }>("/settings/general"),
     staleTime: 60_000,
   });
-  return `${q.data?.value.publicUrl || window.location.origin}/mcp`;
+  return `${q.data?.value.publicUrl || serverOrigin()}/mcp`;
 }
 
 function CopyBlock({ label, text }: { label: string; text: string }) {

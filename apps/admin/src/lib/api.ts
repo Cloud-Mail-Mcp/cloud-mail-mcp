@@ -47,6 +47,9 @@ export async function signOut() {
 /** True inside the desktop app. */
 export const isDesktop = () => transport !== null;
 
+/** The server's address, e.g. "https://mail.example.com" (the app's own pages are tauri://…). */
+export const serverOrigin = () => transport?.base ?? window.location.origin;
+
 /** fetch() for /api/v1 paths, with the right address and sign-in for browser or desktop app. */
 export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
   if (!transport) return fetch(`/api/v1${path}`, { credentials: "same-origin", ...init });
