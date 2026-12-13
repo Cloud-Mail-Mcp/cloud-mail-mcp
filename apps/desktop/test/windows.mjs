@@ -22,6 +22,21 @@ const DIR = join(process.env.LOCALAPPDATA, "Cloud Mail MCP");
 const EXE = join(DIR, "cloud-mail-mcp-desktop.exe");
 const UNINSTALL = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Cloud Mail MCP";
 mkdirSync(out, { recursive: true });
+// Opens the web view's debugging port. The build machine runs as administrator, where web views
+// ignore the WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS variable and HKCU; only HKLM counts.
+execFileSync("reg", [
+  "add",
+  "HKLM\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments",
+  ...[
+    "/v",
+    "cloud-mail-mcp-desktop.exe",
+    "/t",
+    "REG_SZ",
+    "/d",
+    "--remote-debugging-port=9222",
+    "/f",
+  ],
+]);
 
 // ─────────── helpers ───────────
 
@@ -69,12 +84,7 @@ const desktopShot = (name) =>
      $i.Save($env:SHOT)`,
     { SHOT: join(out, `${name}.png`) },
   );
-const startApp = (...args) =>
-  spawn(EXE, args, {
-    detached: true,
-    stdio: "ignore",
-    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222" },
-  }).unref();
+const startApp = (...args) => spawn(EXE, args, { detached: true, stdio: "ignore" }).unref();
 /** Open a link the way a browser does: hand it to Windows. */
 const openLink = (link) => ps("Start-Process $env:LINK", { LINK: link });
 
