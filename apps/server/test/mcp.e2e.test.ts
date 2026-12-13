@@ -115,7 +115,7 @@ before(async () => {
       lock.release();
     }
   }
-  for (const f of ["Sent", "Trash", "Archive"]) await c.mailboxCreate(f).catch(() => {});
+  for (const f of ["Sent", "Drafts", "Trash", "Archive"]) await c.mailboxCreate(f).catch(() => {});
   for (let i = 0; i < 6; i++) {
     const raw = await new MailComposer({
       from: `Client ${i} <client${i}@example.test>`,
@@ -568,6 +568,127 @@ test("unsubscribe: one-click, email (with approval) and web-page lists", { skip 
   alice.close();
   assert.equal(hits.length, 1, "unsubscribe email delivered to the list address");
   assert.ok((await detail(ids.email)).unsubscribe.unsubscribedAt, "remembered as unsubscribed");
+});
+
+test("drafts: edit and save again, send with files, formatting and conversation kept", {
+  skip,
+}, async () => {
+  const tag = randomUUID().slice(0, 6);
+  const drafts = () => api("GET", `/mail/messages?accountId=${accountId}&folder=drafts`);
+  const find = async (subject: string) =>
+    (await drafts()).messages.find((m: { subject: string }) => m.subject === subject);
+  const open = async (id: number) => (await api("GET", `/mail/messages/${id}`)).message;
+
+  // A reply begun in another mail app: formatted, with a picture in the text and two files.
+  const c = await imapFor(BOB);
+  await c.append(
+    "INBOX",
+    await new MailComposer({
+      from: ALICE.user,
+      to: BOB.user,
+      subject: `Plans ${tag}`,
+      messageId: `<plans-${tag}@example.test>`,
+      text: "Can you send the plans?",
+    })
+      .compile()
+      .build(),
+    ["\\Seen"],
+  );
+  const reply = new MailComposer({
+    from: BOB.user,
+    to: `Alice <${ALICE.user}>`,
+    bcc: "dave@example.test",
+    subject: `Re: Plans ${tag}`,
+    inReplyTo: `<plans-${tag}@example.test>`,
+    references: [`<plans-${tag}@example.test>`],
+    text: "Here they are.",
+    html: '<p><b>Here</b> they are.</p><img src="cid:pic@example.test">',
+    attachments: [
+      { filename: "pic.png", content: Buffer.from("picture"), cid: "pic@example.test" },
+      { filename: "plans.txt", content: "the plans" },
+      { filename: "old.txt", content: "the old plans" },
+    ],
+  }).compile();
+  reply.keepBcc = true;
+  await c.append("Drafts", await reply.build(), ["\\Draft", "\\Seen"]);
+  await c.logout();
+  c.close();
+  await syncNow(accountId, { bodyBudgetMs: 30_000 });
+
+  const draft = await open((await find(`Re: Plans ${tag}`)).id);
+  assert.equal(draft.draft, true);
+  assert.deepEqual(
+    draft.bcc.map((a: { email: string }) => a.email),
+    ["dave@example.test"],
+  );
+  const original = (
+    await api("GET", `/mail/messages?accountId=${accountId}&folder=inbox`)
+  ).messages.find((m: { subject: string }) => m.subject === `Plans ${tag}`);
+  assert.equal((await open(original.id)).draft, false);
+
+  // Only drafts can be sent this way, and only with a recipient. A refused send keeps the draft.
+  const same = { to: draft.to, bcc: draft.bcc, subject: draft.subject };
+  await assert.rejects(api("POST", `/mail/drafts/${original.id}/send`, same), /409.*isn't a draft/);
+  await assert.rejects(
+    api("POST", `/mail/drafts/${draft.id}/send`, { to: [], subject: draft.subject }),
+    /at least one recipient/,
+  );
+  assert.equal(await imapCount("Drafts"), 1);
+
+  // Send it as it is, without one of the files.
+  const keep = draft.attachments
+    .filter((a: { filename: string }) => a.filename !== "old.txt")
+    .map((a: { id: number }) => a.id);
+  const sent = await api("POST", `/mail/drafts/${draft.id}/send`, { ...same, attachments: keep });
+  assert.equal(sent.status, "sent");
+  assert.equal(sent.note, undefined);
+  assert.equal(await imapCount("Drafts"), 0, "gone from Drafts on the server");
+  assert.equal(await find(`Re: Plans ${tag}`), undefined, "and in the list, without a sync");
+  assert.equal((await open(original.id)).answered, true, "the original shows as answered");
+
+  const got = async (user: { user: string; pass: string }, subject: string) => {
+    const m = await imapFor(user);
+    const lock = await m.getMailboxLock("INBOX");
+    try {
+      const uids = (await m.search({ subject }, { uid: true })) || [];
+      assert.equal(uids.length, 1, `${user.user} got it once`);
+      const r = await m.fetchOne(String(uids[0]), { source: true }, { uid: true });
+      return r ? (r.source as Buffer).toString() : "";
+    } finally {
+      lock.release();
+      await m.logout();
+      m.close();
+    }
+  };
+  const raw = await got(ALICE, `Re: Plans ${tag}`);
+  assert.match(raw, new RegExp(`In-Reply-To: <plans-${tag}@example.test>`));
+  assert.match(raw, /<b>Here<\/b> they are/, "formatting kept");
+  assert.match(raw, /Content-ID: <pic@example.test>/i, "the picture still belongs to the text");
+  assert.match(raw, /plans\.txt/);
+  assert.doesNotMatch(raw, /old\.txt/, "the removed file isn't sent");
+  assert.doesNotMatch(raw, /^bcc:/im, "Bcc stays private");
+  await got({ user: "dave@example.test", pass: "dave-pass-246" }, `Re: Plans ${tag}`);
+
+  // A draft from here: saved without a recipient yet, changed, then sent as plain text.
+  await api("POST", "/mail/drafts", { accountId, to: [], subject: `Note ${tag}`, text: "First" });
+  await syncNow(accountId, { bodyBudgetMs: 30_000 });
+  const first = await find(`Note ${tag}`);
+  await api("PUT", `/mail/drafts/${first.id}`, {
+    to: [ALICE.user],
+    subject: `Note ${tag}`,
+    text: "Second",
+  });
+  await syncNow(accountId, { bodyBudgetMs: 30_000 });
+  assert.equal(await imapCount("Drafts"), 1, "the new copy replaced the old one");
+  const second = await open((await find(`Note ${tag}`)).id);
+  assert.deepEqual([second.text, second.to[0].email], ["Second", ALICE.user]);
+  await api("POST", `/mail/drafts/${second.id}/send`, {
+    to: second.to,
+    subject: second.subject,
+    text: "Third",
+  });
+  assert.match(await got(ALICE, `Note ${tag}`), /Third/);
+  assert.equal(await imapCount("Drafts"), 0);
 });
 
 test("audit log records agent activity, including denials", { skip }, async () => {

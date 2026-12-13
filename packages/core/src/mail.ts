@@ -85,6 +85,8 @@ export interface MessageSummary {
 }
 
 export interface MessageDetail extends MessageSummary {
+  /** An unsent draft in the mailbox's Drafts folder. */
+  draft: boolean;
   cc: EmailAddress[];
   bcc: EmailAddress[];
   replyTo: EmailAddress[];
@@ -117,7 +119,19 @@ export interface ComposeInput {
   subject: string;
   text?: string;
   html?: string;
-  attachments?: Array<{ filename: string; contentType?: string; content: Buffer }>;
+  attachments?: OutboundMessage["attachments"];
+}
+
+/** Changes to a saved draft. What's left out stays as it was saved. */
+export interface DraftInput {
+  to: EmailAddress[];
+  cc?: EmailAddress[];
+  bcc?: EmailAddress[];
+  subject: string;
+  /** New text: the message becomes plain text. Leave out to keep the draft's text and formatting. */
+  text?: string;
+  /** Ids of the draft's attachments to keep (default: all). */
+  attachments?: number[];
 }
 
 export type UnsubscribeOutcome =
@@ -133,7 +147,7 @@ type HeadersExtra = {
 } | null;
 
 export type SendOutcome =
-  | { status: "sent"; messageId: string; accepted: string[]; rejected: string[] }
+  | { status: "sent"; messageId: string; accepted: string[]; rejected: string[]; note?: string }
   | { status: "pending_approval"; pendingId: string; note: string };
 
 type FolderRow = typeof folders.$inferSelect;
@@ -622,6 +636,9 @@ export class MailService {
     }>;
     return {
       ...(summary as MessageSummary),
+      draft: (byAccount.get(accountId)?.items[0]?.places ?? []).some(
+        (p) => p.folder.role === "drafts",
+      ),
       cc: of("cc"),
       bcc: of("bcc"),
       replyTo: of("reply_to"),
@@ -873,34 +890,7 @@ export class MailService {
         trashed += toTrash.length;
       }
       if (toExpunge.length) {
-        const groups = new Map<number, { folder: FolderRow; refs: MessageRef[] }>();
-        for (const it of toExpunge) {
-          for (const p of it.places) {
-            if (!p.uid) continue;
-            const g = groups.get(p.folder.id) ?? { folder: p.folder, refs: [] };
-            g.refs.push({ remoteId: it.remoteId, remoteUid: p.uid });
-            groups.set(p.folder.id, g);
-          }
-        }
-        await this.s.pool.use(accountId, async (c) => {
-          for (const g of groups.values()) await c.expunge(asRemote(g.folder), g.refs);
-        });
-        const idList = toExpunge.map((i) => i.id);
-        const deltas = new Map<number, { total: number; unread: number }>();
-        for (const it of toExpunge)
-          for (const p of it.places) {
-            const d = deltas.get(p.folder.id) ?? { total: 0, unread: 0 };
-            d.total -= 1;
-            d.unread -= p.seen ? 0 : 1;
-            deltas.set(p.folder.id, d);
-          }
-        await this.bumpCounts(deltas);
-        await this.db
-          .delete(messageFolders)
-          .where(
-            and(eq(messageFolders.accountId, accountId), inArray(messageFolders.messageId, idList)),
-          );
-        await this.s.sync.cleanupOrphans(await this.row(accountId));
+        await this.expungeItems(accountId, toExpunge);
         deleted += toExpunge.length;
       }
       await this.log(
@@ -913,6 +903,43 @@ export class MailService {
       );
     }
     return { trashed, deleted };
+  }
+
+  /** Remove messages for good from the given folders, on the mail server and here. */
+  private async expungeItems(
+    accountId: string,
+    items: Array<{ id: number; remoteId: string; places: Place[] }>,
+  ) {
+    const groups = new Map<
+      number,
+      { folder: FolderRow; refs: MessageRef[]; ids: number[]; unread: number }
+    >();
+    for (const it of items)
+      for (const p of it.places) {
+        const g = groups.get(p.folder.id) ?? { folder: p.folder, refs: [], ids: [], unread: 0 };
+        if (p.uid) g.refs.push({ remoteId: it.remoteId, remoteUid: p.uid });
+        g.ids.push(it.id);
+        g.unread += p.seen ? 0 : 1;
+        groups.set(p.folder.id, g);
+      }
+    await this.s.pool.use(accountId, async (c) => {
+      for (const g of groups.values())
+        if (g.refs.length) await c.expunge(asRemote(g.folder), g.refs);
+    });
+    await this.bumpCounts(
+      new Map([...groups].map(([id, g]) => [id, { total: -g.ids.length, unread: -g.unread }])),
+    );
+    for (const [folderId, g] of groups)
+      await this.db
+        .delete(messageFolders)
+        .where(
+          and(
+            eq(messageFolders.accountId, accountId),
+            eq(messageFolders.folderId, folderId),
+            inArray(messageFolders.messageId, g.ids),
+          ),
+        );
+    await this.s.sync.cleanupOrphans(await this.row(accountId));
   }
 
   // ───────────────────────────── unsubscribe ─────────────────────────────
@@ -1497,6 +1524,97 @@ export class MailService {
     await this.log(access, "mail.draft", accountId, input.subject);
     await this.s.jobs.enqueueSync({ accountId, reason: "draft" }).catch(() => {});
     return { saved: true, folder: drafts.path };
+  }
+
+  /** A saved draft with the given changes, ready to send or save again, and where it is stored. */
+  private async openDraft(access: Access, id: number, input: DraftInput) {
+    const draft = await this.get(access, id);
+    const { accountId } = draft;
+    const item = (await this.resolve(access, [id], "mail:read")).get(accountId)?.items[0];
+    const places = item?.places.filter((p) => p.folder.role === "drafts") ?? [];
+    if (!item || !places.length) throw new MailError("This message isn't a draft.", 409);
+    const [m] = await this.db
+      .select({ inReplyTo: messages.inReplyTo, headersExtra: messages.headersExtra })
+      .from(messages)
+      .where(and(eq(messages.accountId, accountId), eq(messages.id, id)));
+    // Edited text replaces the formatted version, which would otherwise still show the old text.
+    const html = input.text === undefined ? (draft.html ?? undefined) : undefined;
+    const attachments: NonNullable<OutboundMessage["attachments"]> = [];
+    for (const a of draft.attachments) {
+      // Nameless pictures only exist inside the formatted text; they come and go with it.
+      if (a.inline ? !html : input.attachments && !input.attachments.includes(a.id)) continue;
+      const f = await this.attachment(access, id, a.id);
+      attachments.push({
+        filename: f.filename,
+        contentType: f.mime,
+        content: f.content,
+        contentId: html ? f.contentId : undefined,
+      });
+    }
+    const references = (m?.headersExtra as { references?: string[] } | null)?.references;
+    const msg: OutboundMessage = {
+      from: await this.fromAddress(accountId),
+      to: input.to,
+      cc: input.cc,
+      bcc: input.bcc,
+      subject: input.subject,
+      text: input.text ?? draft.text ?? "",
+      html,
+      attachments,
+      // Some servers don't report In-Reply-To; the last reference is the same message.
+      inReplyTo: m?.inReplyTo ?? references?.at(-1),
+      references: references?.length ? references : undefined,
+    };
+    return { accountId, msg, stored: [{ ...item, places }] };
+  }
+
+  /** Send a saved draft, then take it out of Drafts. */
+  async sendDraft(access: Access, id: number, input: DraftInput): Promise<SendOutcome> {
+    const { accountId, msg, stored } = await this.openDraft(access, id, input);
+    const recipients = [...msg.to, ...(msg.cc ?? []), ...(msg.bcc ?? [])].map((a) => a.email);
+    if (!recipients.length) throw new MailError("Add at least one recipient.");
+    const gated = await this.gateSend(
+      access,
+      accountId,
+      "send",
+      { accountId, input: serializeCompose(msg) },
+      recipients,
+    );
+    if (gated) return gated;
+    const out = await this.deliver(access, accountId, msg, "mail.send");
+    // The message is out: from here on nothing may look like a failed send.
+    if (msg.inReplyTo) {
+      const [orig] = await this.db
+        .select({ id: messages.id })
+        .from(messages)
+        .where(and(eq(messages.accountId, accountId), eq(messages.messageIdHdr, msg.inReplyTo)))
+        .limit(1);
+      if (orig) await this.markAnswered(accountId, orig.id).catch(() => {});
+    }
+    try {
+      await this.expungeItems(accountId, stored);
+    } catch {
+      return {
+        ...out,
+        note: "Sent, but the draft couldn't be removed from Drafts. Delete it there.",
+      };
+    }
+    return out;
+  }
+
+  /** Save changes to a draft. Mail servers can't edit a message, so a new copy replaces it. */
+  async updateDraft(access: Access, id: number, input: DraftInput) {
+    const { accountId, msg, stored } = await this.openDraft(access, id, input);
+    this.policy.checkRate(requireScope(access, accountId, "mail:draft"));
+    const { folder } = stored[0]!.places[0]!;
+    await this.s.pool.use(accountId, async (c) => {
+      if (!c.saveDraft) throw new MailError("This account type doesn't support drafts.");
+      await c.saveDraft(msg, asRemote(folder));
+    });
+    await this.expungeItems(accountId, stored);
+    await this.log(access, "mail.draft", accountId, input.subject);
+    await this.s.jobs.enqueueSync({ accountId, reason: "draft" }).catch(() => {});
+    return { saved: true, folder: folder.path };
   }
 
   // ───────────────────────────── folders ─────────────────────────────

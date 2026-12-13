@@ -31,6 +31,15 @@ export const Compose = z.object({
   attachments: z.array(Attachment).max(20).optional(),
 });
 
+/** An unfinished message: everything but the subject may still be missing. */
+export const Draft = Compose.pick({ cc: true, bcc: true, subject: true, text: true }).extend({
+  to: AddressList,
+});
+/** Changes to a saved draft; `attachments` lists the ids of the files to keep. */
+export const DraftChanges = Draft.extend({
+  attachments: z.array(z.number().int().positive()).max(100).optional(),
+});
+
 export const toCompose = (c: z.infer<typeof Compose>) => ({
   ...c,
   attachments: c.attachments?.map((a) => ({ ...a, content: Buffer.from(a.content, "base64") })),

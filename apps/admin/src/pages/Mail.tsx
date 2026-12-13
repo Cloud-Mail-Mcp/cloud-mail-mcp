@@ -13,6 +13,7 @@ import {
   type ComposeDraft,
   emptyDraft,
   parseMailto,
+  savedDraft,
 } from "../components/ComposeDialog";
 import { DeleteFolderDialog, NewFolder, RenameFolder } from "../components/FolderTools";
 import { Alert, Button, Spinner } from "../components/ui";
@@ -235,10 +236,13 @@ function MessageCard({
   m,
   expanded,
   onToggle,
+  onEdit,
 }: {
   m: MessageDetail;
   expanded: boolean;
   onToggle: () => void;
+  /** Set for unsent drafts. */
+  onEdit?: () => void;
 }) {
   const [plain, setPlain] = useState(!m.html);
   return (
@@ -251,6 +255,7 @@ function MessageCard({
       >
         <div className="min-w-0">
           <p className="truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
+            {onEdit && <span className="text-red-600 dark:text-red-400">Draft · </span>}
             {addr(m.from)}{" "}
             <span className="font-normal text-zinc-500">&lt;{m.from?.email}&gt;</span>
           </p>
@@ -313,6 +318,11 @@ function MessageCard({
                   </li>
                 ))}
             </ul>
+          )}
+          {onEdit && (
+            <div className="mt-3">
+              <Button onClick={onEdit}>Edit and send</Button>
+            </div>
           )}
         </div>
       )}
@@ -415,6 +425,7 @@ function SpamMenu({ sender, onSpam }: { sender?: string; onSpam: (block: boolean
 function Reader({
   id,
   onClose,
+  onEditDraft,
   onChanged,
   onRemove,
   tags,
@@ -424,6 +435,8 @@ function Reader({
 }: {
   id: number;
   onClose: () => void;
+  /** Open an unsent draft for writing. */
+  onEditDraft: (m: MessageDetail) => void;
   /** Reading across the whole page, with the folder and message lists hidden. */
   wide: boolean;
   onToggleWide: () => void;
@@ -599,9 +612,11 @@ function Reader({
               onUnsubscribe={() => unsubscribe.mutate(current.id)}
             />
           )}
-          <Button variant="secondary" onClick={() => onRemove("archive")}>
-            Archive
-          </Button>
+          {!current.draft && (
+            <Button variant="secondary" onClick={() => onRemove("archive")}>
+              Archive
+            </Button>
+          )}
           <select
             aria-label="Move to folder"
             value=""
@@ -619,7 +634,9 @@ function Reader({
                 </option>
               ))}
           </select>
-          {current.folders.some((f) => /^(spam|junk|\[gmail\]\/spam)$/i.test(f)) ? (
+          {current.draft ? null : current.folders.some((f) =>
+              /^(spam|junk|\[gmail\]\/spam)$/i.test(f),
+            ) ? (
             <Button variant="secondary" onClick={() => onRemove("notspam")}>
               Not spam
             </Button>
@@ -644,6 +661,7 @@ function Reader({
       {msgs.map((m) => (
         <MessageCard
           key={m.id}
+          onEdit={m.draft ? () => onEditDraft(m) : undefined}
           m={m}
           expanded={open.has(m.id) || msgs.length === 1}
           onToggle={() =>
@@ -655,7 +673,7 @@ function Reader({
           }
         />
       ))}
-      {replying ? (
+      {current.draft ? null : replying ? (
         <form
           onSubmit={(e: FormEvent) => {
             e.preventDefault();
@@ -824,6 +842,18 @@ export function MailPage() {
     qc.invalidateQueries({ queryKey: ["mail-list"] });
     qc.invalidateQueries({ queryKey: ["mail-folders"] });
     qc.invalidateQueries({ queryKey: ["mail-tags"] });
+  };
+
+  /** A message was sent or saved. The draft it was written from is gone (or has a new copy). */
+  const finishCompose = (note: string, draftId?: number) => {
+    setComposing(null);
+    setSentNote(note);
+    setTimeout(() => setSentNote(null), 6000);
+    if (selected === draftId) setSelected(null);
+    refresh();
+    if (selected != null) qc.invalidateQueries({ queryKey: ["thread", selected] });
+    // The new copy in Sent or Drafts shows up once the mailbox has synced.
+    setTimeout(refresh, 5000);
   };
 
   const viewFolder = (foldersQ.data?.folders ?? []).find((f) => String(f.id) === view.folder);
@@ -1355,11 +1385,8 @@ export function MailPage() {
           initial={composing}
           defaultAccountId={view.accountId}
           onClose={() => setComposing(null)}
-          onSent={(note) => {
-            setComposing(null);
-            setSentNote(note);
-            setTimeout(() => setSentNote(null), 6000);
-          }}
+          onSent={(note) => finishCompose(note, composing.saved?.id)}
+          onSaved={(note) => finishCompose(note, composing.saved?.id)}
         />
       )}
 
@@ -1731,6 +1758,7 @@ export function MailPage() {
           <Reader
             id={selected}
             onClose={() => setSelected(null)}
+            onEditDraft={(m) => setComposing(savedDraft(m))}
             wide={wide}
             onToggleWide={toggleWide}
             onChanged={refresh}

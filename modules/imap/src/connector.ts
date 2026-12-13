@@ -360,6 +360,7 @@ export class ImapConnector implements Connector {
         filename: a.filename,
         content: a.content,
         contentType: a.contentType,
+        cid: a.contentId,
       })),
     }).compile();
     mail.keepBcc = keepBcc;

@@ -5,7 +5,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { AppDeps } from "../app";
 import { requireRole, requireUser, userFromBearer } from "../auth";
-import { AddressList, Compose, IdList, toCompose } from "../schemas";
+import { AddressList, Compose, Draft, DraftChanges, IdList, toCompose } from "../schemas";
 
 /** Mail viewer API for the admin panel (acts as the signed-in user: full org access). */
 export async function mailRoutes(app: FastifyInstance, d: AppDeps) {
@@ -232,6 +232,22 @@ export async function mailRoutes(app: FastifyInstance, d: AppDeps) {
   app.post("/api/v1/mail/send", { preHandler: writer }, async (req) => {
     const b = Compose.extend({ accountId: z.uuid() }).parse(req.body);
     return d.mail.send(await access(req), b.accountId, toCompose(b));
+  });
+
+  app.post("/api/v1/mail/drafts", { preHandler: writer }, async (req) => {
+    const { accountId, ...b } = Draft.extend({ accountId: z.uuid() }).parse(req.body);
+    return d.mail.createDraft(await access(req), accountId, b);
+  });
+
+  /** Save changes to a draft (the draft gets a new id once the mailbox syncs). */
+  app.put("/api/v1/mail/drafts/:id", { preHandler: writer }, async (req) => {
+    const { id } = Id.parse(req.params);
+    return d.mail.updateDraft(await access(req), id, DraftChanges.parse(req.body));
+  });
+
+  app.post("/api/v1/mail/drafts/:id/send", { preHandler: writer }, async (req) => {
+    const { id } = Id.parse(req.params);
+    return d.mail.sendDraft(await access(req), id, DraftChanges.parse(req.body));
   });
 
   app.post("/api/v1/mail/messages/:id/reply", { preHandler: writer }, async (req) => {

@@ -24,6 +24,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **New message** in Mail (or press **C**): choose which mailbox it's from, add To, Cc and a
   subject, and send. Until now you could only reply.
+- **Drafts can be finished and sent.** Open a draft and choose **Edit and send**; it used to offer
+  only Reply. Its files, formatting and place in the conversation are kept, and it leaves Drafts
+  once it's sent. **Save draft** keeps a message for later.
+- New messages can have Bcc recipients.
 
 ### Groundwork for the desktop app
 

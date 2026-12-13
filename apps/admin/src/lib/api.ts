@@ -233,6 +233,8 @@ export interface MailTag {
 }
 
 export interface MessageDetail extends MessageSummary {
+  /** An unsent draft in the mailbox's Drafts folder (older servers don't say). */
+  draft?: boolean;
   cc: EmailAddress[];
   bcc: EmailAddress[];
   replyTo: EmailAddress[];

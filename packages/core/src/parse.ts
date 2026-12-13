@@ -67,5 +67,6 @@ export async function attachmentFromRaw(raw: Buffer, index: number) {
     filename: a.filename ?? `attachment-${index + 1}`,
     mime: a.contentType,
     content: a.content,
+    contentId: a.contentId?.replace(/^<|>$/g, "") || undefined,
   };
 }

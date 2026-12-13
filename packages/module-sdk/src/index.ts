@@ -220,6 +220,8 @@ export interface OutboundAttachment {
   filename: string;
   contentType?: string;
   content: Buffer;
+  /** Content-ID of a picture the HTML shows with `cid:`. */
+  contentId?: string;
 }
 
 export interface OutboundMessage {
