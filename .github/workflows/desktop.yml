@@ -189,6 +189,8 @@ jobs:
             }
           }
           JSON
+          # The cache can hold installers from an earlier run.
+          rm -rf "apps/desktop/src-tauri/target/$TARGET/release/bundle"
           pnpm --filter @cloud-mail-mcp/desktop tauri build --ci --target "$TARGET" --config "$(cygpath -m "$RUNNER_TEMP/old.json")"
           mkdir -p "$RUNNER_TEMP/old"
           mv "apps/desktop/src-tauri/target/$TARGET"/release/bundle/nsis/*-setup.exe "$RUNNER_TEMP/old/setup.exe"
