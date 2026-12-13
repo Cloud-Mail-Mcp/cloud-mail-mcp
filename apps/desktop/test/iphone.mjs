@@ -134,7 +134,12 @@ try {
   const { redirect } = await answer.json();
   assert.match(redirect, /^com\.cloudmailmcp\.desktop:\/callback\?/);
   assert.ok(!(await seen("/signed-in")), "not signed in before the link comes back");
-  simctl(["openurl", U, redirect]);
+  try {
+    simctl(["openurl", U, redirect]);
+  } catch {
+    // On a slow Mac simctl gives up waiting although the link arrives; the next line tells.
+    console.log("# simctl openurl gave up waiting");
+  }
   await until("the app to use its sign-in", () => seen("/signed-in"));
   await sleep(4000);
   shot("3-signed-in");
