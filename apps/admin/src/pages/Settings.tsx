@@ -482,6 +482,19 @@ export function AgentAccountsCard() {
   );
 }
 
+/** For people who use mail here but don't run the server. */
+export function MemberSettingsPage() {
+  return (
+    <>
+      <PageHeader
+        title="Settings"
+        description="The owner of this server manages everything else."
+      />
+      <SignedInAppsCard />
+    </>
+  );
+}
+
 export function SettingsPage() {
   return (
     <>

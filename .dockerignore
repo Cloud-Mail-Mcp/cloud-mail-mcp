@@ -7,3 +7,5 @@ data
 .env
 .git
 *.log
+**/src-tauri/target
+**/src-tauri/gen

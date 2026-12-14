@@ -188,6 +188,9 @@ export interface Me {
   role: string;
 }
 
+/** Members and viewers use mail; the rest of the panel is for running the server. */
+export const runsServer = (me: Me) => me.role === "owner" || me.role === "admin";
+
 // ─────────── Mail ───────────
 
 export interface EmailAddress {

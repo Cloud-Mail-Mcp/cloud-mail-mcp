@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { Link, useLocation } from "wouter";
-import { type Me, signOut } from "../lib/api";
+import { type Me, runsServer, signOut } from "../lib/api";
 import { Logo } from "./ui";
 
 const nav: Array<{ href: string; label: string; soon?: boolean }> = [
@@ -16,6 +16,11 @@ const nav: Array<{ href: string; label: string; soon?: boolean }> = [
   { href: "/accounts", label: "Accounts" },
   { href: "/settings", label: "Settings" },
 ];
+
+/** Pages for everyone; the others need an owner or admin. */
+const EVERYONE = ["/mail", "/settings"];
+const pagesFor = <T extends { href: string }>(me: Me, pages: T[]) =>
+  runsServer(me) ? pages : pages.filter((p) => EVERYONE.includes(p.href));
 
 const active = (location: string, href: string) =>
   location === href || location.startsWith(`${href}/`);
@@ -51,7 +56,8 @@ function TabIcon({ d }: { d: string }) {
 
 function PhoneTabs({ me, location, logout }: { me: Me; location: string; logout: () => void }) {
   const [more, setMore] = useState(false);
-  const rest = nav.filter((n) => !n.soon && !TABS.some((t) => t.href === n.href));
+  const tabs = pagesFor(me, TABS);
+  const rest = pagesFor(me, nav).filter((n) => !n.soon && !tabs.some((t) => t.href === n.href));
   const tab = (on: boolean) =>
     `flex flex-1 flex-col items-center gap-0.5 py-1.5 text-[11px] ${
       on ? "text-blue-600 dark:text-blue-400" : "text-zinc-500 dark:text-zinc-400"
@@ -103,7 +109,7 @@ function PhoneTabs({ me, location, logout }: { me: Me; location: string; logout:
         aria-label="Main"
         className="relative z-40 flex border-t border-zinc-200 bg-white pb-[env(safe-area-inset-bottom)] dark:border-zinc-800 dark:bg-zinc-900"
       >
-        {TABS.map((t) => (
+        {tabs.map((t) => (
           <Link
             key={t.href}
             href={t.href}
@@ -147,7 +153,7 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
           <span className="font-semibold text-zinc-900 dark:text-zinc-50">Cloud Mail MCP</span>
         </div>
         <nav className="flex-1 space-y-0.5 px-3 py-2" aria-label="Main">
-          {nav.map((n) => {
+          {pagesFor(me, nav).map((n) => {
             const on = active(location, n.href);
             return (
               <Link

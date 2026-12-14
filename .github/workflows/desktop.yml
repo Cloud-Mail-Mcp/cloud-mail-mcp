@@ -358,7 +358,7 @@ jobs:
 
           **Mac** (Apple silicon and Intel, macOS 11 or newer): download **Cloud-Mail-MCP-$v-mac.dmg**, open it and drag the app to Applications. $how
 
-          **Windows** (10 or 11): download **Cloud-Mail-MCP-$v-windows-setup.exe** and run it; it doesn't need an administrator. It isn't signed yet, so Windows may say it protected your PC: choose **More info**, then **Run anyway**.
+          **Windows** (10 or 11): download **Cloud-Mail-MCP-$v-windows-setup.exe** and run it; it doesn't need an administrator. It isn't signed yet, so Windows may say it protected your PC: choose **More info**, then **Run anyway**. PCs with Smart App Control turned on block it completely until it's signed.
 
           **Your server** has to be newer than 0.2.0. Until the next stable version is out, choose **Every change** under Settings → Updates in your server's admin panel first.
 

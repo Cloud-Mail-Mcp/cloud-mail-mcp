@@ -8,7 +8,7 @@ import { Shell } from "./components/Shell";
 import { Spinner } from "./components/ui";
 import { connectDesktopServer, type DesktopSession, desktop } from "./desktop/bridge";
 import { DesktopSignIn } from "./desktop/SignIn";
-import { ApiError, api, type Me } from "./lib/api";
+import { ApiError, api, type Me, runsServer } from "./lib/api";
 
 /** Built for the desktop app (vite --mode desktop): no cookies, a server chosen in the app. */
 const DESKTOP = import.meta.env.MODE === "desktop";
@@ -22,7 +22,7 @@ import { ConnectPage } from "./pages/Connect";
 import { ImportPage } from "./pages/Import";
 import { MailPage } from "./pages/Mail";
 import { MigrationsPage } from "./pages/Migrations";
-import { SettingsPage } from "./pages/Settings";
+import { MemberSettingsPage, SettingsPage } from "./pages/Settings";
 import { SetupWizard } from "./pages/Setup";
 import { SortingPage } from "./pages/Sorting";
 
@@ -89,6 +89,20 @@ function App({ desktopServer }: { desktopServer?: string }) {
   if (setup.data?.needsSetup) return <SetupWizard key="settings" hasUsers />;
   // An AI app is asking to connect (OAuth): full-page consent, no admin chrome.
   if (location === "/connect") return <ConnectPage />;
+
+  // Members and viewers: their mail, and the apps they signed in to.
+  if (!runsServer(me.data.user))
+    return (
+      <Shell me={me.data.user}>
+        <Switch>
+          <Route path="/mail" component={MailPage} />
+          <Route path="/settings" component={MemberSettingsPage} />
+          <Route>
+            <Redirect to="/mail" />
+          </Route>
+        </Switch>
+      </Shell>
+    );
 
   return (
     <Shell me={me.data.user}>

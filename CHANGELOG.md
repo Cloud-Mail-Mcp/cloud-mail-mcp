@@ -35,6 +35,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   once it's sent. **Save draft** keeps a message for later.
 - New messages can have Bcc recipients.
 
+### People who only use mail
+
+- Members and viewers now see just **Mail** and their own **Settings**. They used to see every admin
+  page, with buttons that answered "Not allowed for your role".
+
 ### Groundwork for the desktop app
 
 - **Sign in to an app as yourself.** Apps on your computer (the upcoming Cloud Mail MCP desktop

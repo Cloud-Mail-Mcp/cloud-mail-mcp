@@ -74,7 +74,7 @@ A window onto your own server, with new-mail notifications, email links and upda
 
 The apps need a server newer than 0.2.0. Until the next stable version is out, choose **Every change** under **Settings → Updates** first.
 
-These are early versions that Apple and Microsoft haven't verified, so your computer asks before the first start. On a Mac: open the app, close the warning, then choose **Open Anyway** under System Settings → Privacy & Security. On Windows: choose **More info**, then **Run anyway**.
+These are early versions that Apple and Microsoft haven't verified, so your computer asks before the first start. On a Mac: open the app, close the warning, then choose **Open Anyway** under System Settings → Privacy & Security. On Windows: choose **More info**, then **Run anyway**. PCs with **Smart App Control** turned on block the app completely until it's signed; use your server in the browser there for now.
 
 ## Connect Claude, ChatGPT and other AI apps
 
