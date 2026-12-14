@@ -360,6 +360,8 @@ jobs:
 
           **Windows** (10 or 11): download **Cloud-Mail-MCP-$v-windows-setup.exe** and run it; it doesn't need an administrator. It isn't signed yet, so Windows may say it protected your PC: choose **More info**, then **Run anyway**.
 
+          **Your server** has to be newer than 0.2.0. Until the next stable version is out, choose **Every change** under Settings → Updates in your server's admin panel first.
+
           Sign in with your server's address; your browser handles the sign-in, and your mail passwords stay on your server. Installed apps update themselves.
           NOTES
           gh release create "$tag" out/* --title "Cloud Mail MCP desktop app $v" --notes-file notes.md --latest=false
@@ -382,7 +384,11 @@ jobs:
             }, null, 2));
           ' "$v" "$base"
           gh release view desktop-latest >/dev/null 2>&1 || \
-            gh release create desktop-latest --title "Desktop app update feed" \
-              --notes "Used by installed Cloud Mail MCP desktop apps to find updates. Download the app from the newest \"Cloud Mail MCP desktop app\" release instead." \
+            gh release create desktop-latest --title "Desktop app: newest version" \
+              --notes "The newest Cloud Mail MCP desktop app under names that never change, for download links, and the file installed apps check for updates. What's in it and how to install it: see the newest \"Cloud Mail MCP desktop app\" release." \
               --latest=false --prerelease
-          gh release upload desktop-latest latest.json --clobber
+          # The installers under fixed names too, so download links (cloudmailmcp.com, the README)
+          # always give the newest version.
+          cp "out/Cloud-Mail-MCP-$v-mac.dmg" Cloud-Mail-MCP-mac.dmg
+          cp "out/Cloud-Mail-MCP-$v-windows-setup.exe" Cloud-Mail-MCP-windows-setup.exe
+          gh release upload desktop-latest Cloud-Mail-MCP-mac.dmg Cloud-Mail-MCP-windows-setup.exe latest.json --clobber

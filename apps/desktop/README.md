@@ -113,3 +113,7 @@ version in `src-tauri/tauri.conf.json` to publish "Cloud Mail MCP desktop app X.
 update feed at it. Desktop releases are never marked "latest", because the server's installer
 and its update checks use the repository's latest release. See the workflow file for the
 secrets it needs.
+
+The installers are also kept under fixed names in the `desktop-latest` release
+(`Cloud-Mail-MCP-mac.dmg`, `Cloud-Mail-MCP-windows-setup.exe`), so download links on the website and
+in the main README always give the newest version.

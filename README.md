@@ -65,6 +65,17 @@ docker compose -f deploy/docker-compose.yml up -d   # builds the image locally
 
 Then open **http://localhost:8787**.
 
+## Apps for Mac and Windows
+
+A window onto your own server, with new-mail notifications, email links and updates that install themselves.
+
+- **[Download for Mac](https://github.com/Cloud-Mail-Mcp/cloud-mail-mcp/releases/download/desktop-latest/Cloud-Mail-MCP-mac.dmg)** (Apple silicon and Intel, macOS 11 or newer)
+- **[Download for Windows](https://github.com/Cloud-Mail-Mcp/cloud-mail-mcp/releases/download/desktop-latest/Cloud-Mail-MCP-windows-setup.exe)** (10 or 11)
+
+The apps need a server newer than 0.2.0. Until the next stable version is out, choose **Every change** under **Settings → Updates** first.
+
+These are early versions that Apple and Microsoft haven't verified, so your computer asks before the first start. On a Mac: open the app, close the warning, then choose **Open Anyway** under System Settings → Privacy & Security. On Windows: choose **More info**, then **Run anyway**.
+
 ## Connect Claude, ChatGPT and other AI apps
 
 Your MCP server URL is your Cloud Mail MCP address plus `/mcp`, e.g. `https://mail.example.com/mcp`. Apps that support MCP sign-in (OAuth) only need that URL: they send you to a Cloud Mail MCP page where you choose which mailboxes the app can use and what it may do in each. Claude and ChatGPT require an `https://` address.
