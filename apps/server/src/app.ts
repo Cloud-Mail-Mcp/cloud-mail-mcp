@@ -22,6 +22,7 @@ import fastifyStatic from "@fastify/static";
 import Fastify from "fastify";
 import { ZodError } from "zod";
 import type { config as appConfig } from "./config";
+import { demoModule } from "./demo";
 import { MailEvents } from "./events";
 import { mcpRoutes } from "./mcp";
 import { accountRoutes } from "./routes/accounts";
@@ -75,7 +76,7 @@ export async function buildApp(opts: {
   const services = createServices({
     db: opts.db,
     masterKey: opts.masterKey,
-    modules: installedModules,
+    modules: opts.config.demo ? [demoModule] : installedModules,
     dataDir: opts.config.dataDir,
     databaseUrl: opts.config.databaseUrl,
   });

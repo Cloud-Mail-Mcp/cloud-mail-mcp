@@ -40,6 +40,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Members and viewers now see just **Mail** and their own **Settings**. They used to see every admin
   page, with buttons that answered "Not allowed for your role".
 
+### Demo mode
+
+- Start a separate, empty server with `--demo` (or `CLOUD_MAIL_MCP_DEMO=true`) to get a public demo
+  with made-up mail, for app store reviewers and visitors. It connects to no mail server, and its
+  login can't change anything. See [docs/install/demo.md](docs/install/demo.md).
+
 ### Groundwork for the desktop app
 
 - **Sign in to an app as yourself.** Apps on your computer (the upcoming Cloud Mail MCP desktop

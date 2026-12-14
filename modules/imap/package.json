@@ -4,7 +4,8 @@
   "description": "IMAP/SMTP connector module for Cloud Mail MCP (cPanel, iCloud, Gmail app password, ...).",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./compose": "./src/compose.ts"
   },
   "scripts": {
     "typecheck": "tsc -p .",

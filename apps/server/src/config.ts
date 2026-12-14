@@ -25,6 +25,8 @@ export const config = {
   trustProxy: process.env.TRUST_PROXY
     ? process.env.TRUST_PROXY === "true"
     : runtime.install === "bundle",
+  /** A public demo with made-up mail (src/demo): no real mailbox can be connected. */
+  demo: process.argv.includes("--demo") || process.env.CLOUD_MAIL_MCP_DEMO === "true",
   dataDir: runtime.dataDir,
   adminDist: runtime.adminDist,
   /** Secure cookies require HTTPS; on by default when not bound to localhost. */

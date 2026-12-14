@@ -11,6 +11,7 @@ import {
 import { createDb, runMigrations } from "@cloud-mail-mcp/db";
 import { buildApp } from "./app";
 import { config } from "./config";
+import { setUpDemo } from "./demo";
 import { runInstaller } from "./installer";
 
 const log = createLogger("server");
@@ -34,6 +35,8 @@ const { app, deps } = await buildApp({ db, config, masterKey: key, masterKeyInfo
 const embedded =
   process.env.CLOUD_MAIL_MCP_EMBEDDED_WORKER === "true" || runtime.install === "bundle";
 const stopWorker = embedded ? await startWorker(deps, { embedded: true }) : null;
+
+if (config.demo) await setUpDemo(deps);
 
 await app.listen({ host: config.host, port: config.port });
 

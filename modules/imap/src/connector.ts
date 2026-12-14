@@ -18,7 +18,7 @@ import {
 } from "@cloud-mail-mcp/module-sdk";
 import { ImapFlow, type MailboxObject } from "imapflow";
 import nodemailer from "nodemailer";
-import MailComposer from "nodemailer/lib/mail-composer/index.js";
+import { composeMessage } from "./compose";
 import type { ImapConfig } from "./config";
 import { chunk, FETCH_QUERY, toEnvelope, toFlags, uidSet } from "./envelope";
 import { assignNameRoles } from "./roles";
@@ -341,36 +341,10 @@ export class ImapConnector implements Connector {
 
   // ───────────────────────────── Sending ─────────────────────────────
 
-  private compose(msg: OutboundMessage, messageId: string, keepBcc: boolean): Promise<Buffer> {
-    const fmt = (a: { name?: string; email: string }) =>
-      a.name ? { name: a.name, address: a.email } : a.email;
-    const mail = new MailComposer({
-      messageId,
-      from: fmt(msg.from),
-      to: msg.to.map(fmt),
-      cc: msg.cc?.map(fmt),
-      bcc: msg.bcc?.map(fmt),
-      replyTo: msg.replyTo?.map(fmt),
-      subject: msg.subject,
-      text: msg.text,
-      html: msg.html,
-      inReplyTo: msg.inReplyTo,
-      references: msg.references,
-      attachments: msg.attachments?.map((a) => ({
-        filename: a.filename,
-        content: a.content,
-        contentType: a.contentType,
-        cid: a.contentId,
-      })),
-    }).compile();
-    mail.keepBcc = keepBcc;
-    return mail.build();
-  }
-
   async send(msg: OutboundMessage, sentFolder?: RemoteFolder): Promise<SentResult> {
     const domain = msg.from.email.split("@")[1] ?? "cloud-mail-mcp.local";
     const messageId = `<${randomUUID()}@${domain}>`;
-    const wire = await this.compose(msg, messageId, false);
+    const wire = await composeMessage(msg, messageId, false);
     const recipients = [...msg.to, ...(msg.cc ?? []), ...(msg.bcc ?? [])].map((a) => a.email);
     const transport = this.smtp();
     let info: { accepted: unknown[]; rejected: unknown[] };
@@ -386,7 +360,7 @@ export class ImapConnector implements Connector {
     }
     // Gmail files sent mail itself; everyone else needs an explicit copy in Sent.
     if (sentFolder && !this.isGmail) {
-      const copy = await this.compose(msg, messageId, true);
+      const copy = await composeMessage(msg, messageId, true);
       const client = await this.imap();
       await client
         .append(sentFolder.remoteId, copy, ["\\Seen"])
@@ -403,7 +377,7 @@ export class ImapConnector implements Connector {
 
   async saveDraft(msg: OutboundMessage, drafts: RemoteFolder, replace?: MessageRef): Promise<void> {
     const domain = msg.from.email.split("@")[1] ?? "cloud-mail-mcp.local";
-    const raw = await this.compose(msg, `<${randomUUID()}@${domain}>`, true);
+    const raw = await composeMessage(msg, `<${randomUUID()}@${domain}>`, true);
     const client = await this.imap();
     await client.append(drafts.remoteId, raw, ["\\Draft", "\\Seen"]);
     if (replace?.remoteUid) await this.expunge(drafts, [replace]);
