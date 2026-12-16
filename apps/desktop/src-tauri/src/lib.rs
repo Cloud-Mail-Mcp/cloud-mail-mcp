@@ -350,7 +350,23 @@ fn create_window(app: &tauri::App) -> tauri::Result<()> {
     // (dragging messages to a folder).
     #[cfg(windows)]
     let window = window.disable_drag_drop_handler();
-    window.build()?;
+    let _window = window.build()?;
+    // iOS: by default the web view shrinks its page by the notch and home-bar areas, and the
+    // panel pads for them too (env(safe-area-inset-*)), which left an empty band under the tabs.
+    // Let the page use the whole screen and do the padding itself.
+    #[cfg(target_os = "ios")]
+    _window.with_webview(|webview| {
+        use objc2::{msg_send, runtime::AnyObject};
+        // UIScrollViewContentInsetAdjustmentBehavior.never
+        const NEVER: isize = 2;
+        unsafe {
+            let web = &*(webview.inner() as *mut AnyObject);
+            let scroll: *mut AnyObject = msg_send![web, scrollView];
+            if let Some(scroll) = scroll.as_ref() {
+                let _: () = msg_send![scroll, setContentInsetAdjustmentBehavior: NEVER];
+            }
+        }
+    })?;
     Ok(())
 }
 

@@ -25,6 +25,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Mail folders are reachable on a phone.** The admin panel hid them on small screens, so only the
   inbox could be read. The button next to the search field now opens them.
 - The main pages are in a bar at the bottom of the screen, with the rest under **More**.
+- **The iPhone app uses the whole screen.** It left an empty band under the bar at the bottom.
 
 ### Write new mail
 
