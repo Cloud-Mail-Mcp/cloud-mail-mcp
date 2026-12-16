@@ -1,7 +1,18 @@
-import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { userForAccessToken } from "@cloud-mail-mcp/core";
-import { and, type Db, eq, gt, memberships, sessions, users } from "@cloud-mail-mcp/db";
+import {
+  and,
+  type Db,
+  eq,
+  gt,
+  isNull,
+  memberships,
+  ne,
+  sessions,
+  users,
+  userTokens,
+} from "@cloud-mail-mcp/db";
 import type { FastifyReply, FastifyRequest } from "fastify";
 
 const scryptAsync = promisify(scrypt) as (
@@ -59,6 +70,36 @@ export async function createSession(db: Db, userId: string, req: FastifyRequest)
 
 export async function destroySession(db: Db, token: string) {
   await db.delete(sessions).where(eq(sessions.tokenHash, sha256(token)));
+}
+
+/** A password that's easy to type on a phone: three groups of four, no look-alike letters. */
+export function readablePassword(): string {
+  const letters = "abcdefghjkmnpqrstuvwxyz23456789";
+  const part = () => Array.from({ length: 4 }, () => letters[randomInt(letters.length)]).join("");
+  return `${part()}-${part()}-${part()}`;
+}
+
+/**
+ * Sign a person out everywhere: browser sessions and signed-in apps. `keep` spares the session
+ * (cookie token) or app (token family) the change was made from.
+ */
+export async function endSignIns(
+  db: Db,
+  userId: string,
+  keep: { session?: string; device?: string } = {},
+) {
+  await db
+    .delete(sessions)
+    .where(
+      keep.session
+        ? and(eq(sessions.userId, userId), ne(sessions.tokenHash, sha256(keep.session)))
+        : eq(sessions.userId, userId),
+    );
+  const live = and(eq(userTokens.userId, userId), isNull(userTokens.revokedAt));
+  await db
+    .update(userTokens)
+    .set({ revokedAt: new Date() })
+    .where(keep.device ? and(live, ne(userTokens.family, keep.device)) : live);
 }
 
 export interface SessionUser {

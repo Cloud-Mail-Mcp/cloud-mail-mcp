@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { AiUsageCard } from "../components/AiUsageCard";
+import { PasswordCard } from "../components/PasswordCard";
 import { SignedInAppsCard } from "../components/SignedInAppsCard";
 import {
   Alert,
@@ -490,7 +491,10 @@ export function MemberSettingsPage() {
         title="Settings"
         description="The owner of this server manages everything else."
       />
-      <SignedInAppsCard />
+      <div className="space-y-6">
+        <PasswordCard />
+        <SignedInAppsCard />
+      </div>
     </>
   );
 }
@@ -506,6 +510,7 @@ export function SettingsPage() {
         <AssistantCard />
         <AiUsageCard />
         <AgentAccountsCard />
+        <PasswordCard />
         <SignedInAppsCard />
         <StorageCard />
         <SyncCard />

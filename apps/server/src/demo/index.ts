@@ -7,13 +7,13 @@
  *   password is made once and kept in demo-login.txt in the data folder.
  * - The original mail comes back every night, and whenever the server restarts.
  */
-import { randomInt, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createLogger } from "@cloud-mail-mcp/core";
 import { accounts, eq, memberships, ne, orgs, users } from "@cloud-mail-mcp/db";
 import type { AppDeps } from "../app";
-import { hashPassword } from "../auth";
+import { hashPassword, readablePassword } from "../auth";
 import { demoBoxes } from "./mail";
 import { fillDemoMailboxes } from "./mailbox";
 
@@ -30,9 +30,7 @@ function demoPassword(dataDir: string): string {
     const saved = /^Password: (\S+)$/m.exec(readFileSync(file, "utf8"))?.[1];
     if (saved) return saved;
   }
-  const letters = "abcdefghjkmnpqrstuvwxyz23456789"; // no look-alikes
-  const part = () => Array.from({ length: 4 }, () => letters[randomInt(letters.length)]).join("");
-  const password = `${part()}-${part()}-${part()}`;
+  const password = readablePassword();
   mkdirSync(dataDir, { recursive: true });
   writeFileSync(file, `Login for the demo\n\nEmail: ${DEMO_EMAIL}\nPassword: ${password}\n`, {
     mode: 0o600,

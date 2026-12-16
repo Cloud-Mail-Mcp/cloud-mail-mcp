@@ -40,6 +40,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Members and viewers now see just **Mail** and their own **Settings**. They used to see every admin
   page, with buttons that answered "Not allowed for your role".
 
+### Passwords
+
+- **Change your password** under **Settings → Your password**. Other browsers and apps signed in as
+  you are signed out; the one you're using stays in.
+- **Forgot your password:** put a file named `reset-password.txt` with your email address in the
+  server's data folder and restart. The file then holds a new password, and every sign-in for that
+  person ends. See [docs/install/forgot-password.md](docs/install/forgot-password.md).
+
 ### Demo mode
 
 - Start a separate, empty server with `--demo` (or `CLOUD_MAIL_MCP_DEMO=true`) to get a public demo

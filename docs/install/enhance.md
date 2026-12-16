@@ -83,3 +83,4 @@ With auto deploy on, publishing a new release updates the `dist` branch. Enhance
 - **Can't stay signed in:** open the site over `https://` (Cloud Mail MCP marks login cookies secure when it listens on `0.0.0.0`).
 - **The site still shows Enhance's default page:** check that the Node.js app proxies the whole website and its startup mode is Automatic.
 - **Forgot the setup code:** restart the worker process in Enhance; a new code is written each time the installer starts.
+- **Forgot your password:** in **File Manager**, create `cloud-mail-mcp-data/reset-password.txt` with the email address you sign in with, and restart the worker process. Open the file again for your new password, sign in, and choose your own under **Settings → Your password**. Then delete the file. See [Forgot your password](forgot-password.md).

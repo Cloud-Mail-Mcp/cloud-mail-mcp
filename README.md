@@ -31,6 +31,8 @@ Installer options: `--domain NAME`, `--dir PATH`, `--port N`, `--edge` (follow e
 > **Back up your encryption key.** It encrypts every saved mail password and all stored mail, and it is deliberately not in the database:
 > `cd cloud-mail-mcp && docker compose cp mailmcp:/data/master.key ./master.key.backup`
 
+Forgot your password? See [docs/install/forgot-password.md](docs/install/forgot-password.md).
+
 **Other ways to install:**
 
 - **[Enhance](docs/install/enhance.md):** GitHub deploy plus Node.js; no build step, and updates arrive automatically.

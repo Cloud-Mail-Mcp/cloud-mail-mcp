@@ -1,5 +1,5 @@
 import { audit } from "@cloud-mail-mcp/core";
-import { count, memberships, orgs, sql, users } from "@cloud-mail-mcp/db";
+import { count, eq, memberships, orgs, sql, users } from "@cloud-mail-mcp/db";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppDeps } from "../app";
@@ -7,6 +7,7 @@ import {
   AttemptLimiter,
   createSession,
   destroySession,
+  endSignIns,
   hashPassword,
   OLD_SESSION_COOKIE,
   requireRole,
@@ -22,6 +23,11 @@ const SetupBody = z.object({
   name: z.string().trim().max(100).optional(),
   email: z.email(),
   password: z.string().min(10, "Use at least 10 characters"),
+});
+
+const PasswordBody = z.object({
+  currentPassword: z.string().min(1),
+  newPassword: z.string().min(10, "Use at least 10 characters").max(1000),
 });
 
 const LoginBody = z.object({ email: z.string().trim().min(1), password: z.string().min(1) });
@@ -148,6 +154,39 @@ export async function authRoutes(app: FastifyInstance, { db, config, settings, o
     user: req.user,
     ...(req.device ? { device: req.device } : {}),
   }));
+
+  /** Change your own password. Signs you out everywhere else; this browser or app stays in. */
+  app.post("/api/v1/auth/password", { preHandler: requireUser(db) }, async (req, reply) => {
+    const body = PasswordBody.parse(req.body);
+    if (config.demo && req.user.role !== "owner")
+      return reply.code(403).send({ error: "The demo login's password can't be changed." });
+    const key = `${req.ip}|password|${req.user.id}`;
+    if (limiter.blocked(key)) {
+      return reply.code(429).send({ error: "Too many attempts. Try again in 15 minutes." });
+    }
+    const [user] = await db.select().from(users).where(eq(users.id, req.user.id));
+    if (!user || !(await verifyPassword(body.currentPassword, user.passwordHash))) {
+      limiter.fail(key);
+      return reply.code(400).send({ error: "Your current password isn't right." });
+    }
+    limiter.reset(key);
+    await db
+      .update(users)
+      .set({ passwordHash: await hashPassword(body.newPassword) })
+      .where(eq(users.id, user.id));
+    await endSignIns(db, user.id, {
+      session: req.device ? undefined : sessionToken(req.cookies),
+      device: req.device,
+    });
+    await audit(db, {
+      orgId: req.user.orgId,
+      actorType: "user",
+      actorId: req.user.id,
+      action: "auth.password_change",
+      ip: req.ip,
+    });
+    return { ok: true };
+  });
 
   // ─────────── apps signed in as you (desktop app) ───────────
 

@@ -9,7 +9,7 @@ Pick the option that matches where you'll run it. They're all the same app; only
 | cPanel, Plesk, or any host that runs Node.js     | The `cloud-mail-mcp-node` zip from Releases                            | [shared-hosting.md](shared-hosting.md)                |
 | Easypanel, Coolify, Dokploy, CapRover, Portainer | The Docker image `ghcr.io/cloud-mail-mcp/cloud-mail-mcp`               | [panels.md](panels.md)                                |
 
-To show Cloud Mail MCP to other people with made-up mail, see [Run a demo server](demo.md).
+To show Cloud Mail MCP to other people with made-up mail, see [Run a demo server](demo.md). Locked out? See [Forgot your password](forgot-password.md).
 
 **Every install needs:**
 
