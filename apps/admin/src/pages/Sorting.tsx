@@ -235,7 +235,9 @@ function SorterCards() {
                       })
                     }
                   />
-                  <p className="mt-1 font-mono text-[11px] text-zinc-400">tag:{t.id || "…"}</p>
+                  <p className="mt-1 font-mono text-[11px] pointer-coarse:text-xs text-zinc-400">
+                    tag:{t.id || "…"}
+                  </p>
                 </div>
                 <textarea
                   aria-label={`What belongs in ${t.name || "this tag"}`}

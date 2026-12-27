@@ -102,7 +102,7 @@ export function ConnectionLog({ accountId }: { accountId: string }) {
                 <div className="min-w-0 flex-1">
                   <p className="text-zinc-800 dark:text-zinc-200">{e.message}</p>
                   {(d.server || d.command || d.hint) && (
-                    <p className="mt-0.5 break-words font-mono text-[11px] text-zinc-500">
+                    <p className="mt-0.5 break-words font-mono text-[11px] pointer-coarse:text-xs text-zinc-500">
                       {[
                         d.server && `Server said: ${d.server}`,
                         d.command && `Command: ${d.command}`,

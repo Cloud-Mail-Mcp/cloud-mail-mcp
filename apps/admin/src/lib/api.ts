@@ -389,6 +389,10 @@ export const shortDate = (iso: string) => {
   return d.toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
 };
 
+/** "Dec 16, 2026, 6:49 AM": the date and time a message was sent, without the seconds. */
+export const fullDate = (iso: string) =>
+  new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+
 export const addr = (a: EmailAddress | null | undefined) => (a ? a.name || a.email : "");
 
 /** How to name an account in the UI: its display name or address, plus its label. */

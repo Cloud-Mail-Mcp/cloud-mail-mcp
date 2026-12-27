@@ -180,12 +180,13 @@ function decodeChangesCursor(raw?: string): ChangesCursor | null {
 
 /** Trim the mail change log to CHANGES_KEEP_MS. Run now and then (the worker does, hourly). */
 export async function trimMailChanges(db: Db, batch = 50_000): Promise<number> {
-  const cutoff = new Date(Date.now() - CHANGES_KEEP_MS);
+  // As text: postgres.js can't send a Date in a raw sql`` query (every trim failed).
+  const cutoff = new Date(Date.now() - CHANGES_KEEP_MS).toISOString();
   let total = 0;
   for (;;) {
     const res = (await db.execute(sql`
       DELETE FROM mail_changes WHERE seq IN (
-        SELECT seq FROM mail_changes WHERE at < ${cutoff} ORDER BY seq LIMIT ${batch})`)) as unknown as {
+        SELECT seq FROM mail_changes WHERE at < ${cutoff}::timestamptz ORDER BY seq LIMIT ${batch})`)) as unknown as {
       count?: number;
     };
     const n = Number(res.count ?? 0);

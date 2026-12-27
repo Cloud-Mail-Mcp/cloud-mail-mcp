@@ -107,7 +107,7 @@ function DraftRow({ draft: d }: { draft: AccountDraft }) {
         }}
       >
         <div className="min-w-56 flex-1">
-          <p className="font-mono text-[13px] text-zinc-900 dark:text-zinc-100">
+          <p className="font-mono text-[13px] pointer-coarse:text-sm text-zinc-900 dark:text-zinc-100">
             {d.address}
             {d.label && <span className="ml-2 font-sans text-zinc-500">· {d.label}</span>}
           </p>
@@ -317,7 +317,7 @@ export function AccountsPage() {
           </div>
         </Card>
       ) : (
-        <div className="overflow-hidden rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+        <div className="overflow-x-auto rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
           <table className="w-full text-sm">
             <thead className="border-b border-zinc-200 bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/50">
               <tr>
@@ -837,35 +837,37 @@ export function AccountDetailPage({ id }: { id: string }) {
           {account.folders.length === 0 ? (
             <p className="text-sm text-zinc-500">No folders found.</p>
           ) : (
-            <table className="w-full text-sm">
-              <thead className="text-left text-xs uppercase tracking-wide text-zinc-500">
-                <tr>
-                  <th className="pb-2 font-medium">Folder</th>
-                  <th className="pb-2 text-right font-medium">Messages</th>
-                  <th className="pb-2 text-right font-medium">Unread</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
-                {account.folders.map((f) => (
-                  <tr key={f.id}>
-                    <td className="py-2 text-zinc-800 dark:text-zinc-200">
-                      {f.path}
-                      {f.role && (
-                        <span className="ml-2 rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-zinc-500 dark:bg-zinc-800">
-                          {f.role}
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-2 text-right tabular-nums text-zinc-600 dark:text-zinc-400">
-                      {fmt(f.messageCount)}
-                    </td>
-                    <td className="py-2 text-right tabular-nums text-zinc-600 dark:text-zinc-400">
-                      {fmt(f.unreadCount)}
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="text-left text-xs uppercase tracking-wide text-zinc-500">
+                  <tr>
+                    <th className="pb-2 font-medium">Folder</th>
+                    <th className="pb-2 text-right font-medium">Messages</th>
+                    <th className="pb-2 text-right font-medium">Unread</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                  {account.folders.map((f) => (
+                    <tr key={f.id}>
+                      <td className="py-2 text-zinc-800 dark:text-zinc-200">
+                        {f.path}
+                        {f.role && (
+                          <span className="ml-2 rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] pointer-coarse:text-xs uppercase tracking-wide text-zinc-500 dark:bg-zinc-800">
+                            {f.role}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2 text-right tabular-nums text-zinc-600 dark:text-zinc-400">
+                        {fmt(f.messageCount)}
+                      </td>
+                      <td className="py-2 text-right tabular-nums text-zinc-600 dark:text-zinc-400">
+                        {fmt(f.unreadCount)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </Card>
 

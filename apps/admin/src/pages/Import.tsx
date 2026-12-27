@@ -352,7 +352,7 @@ export function ImportPage() {
                     const res = results[i];
                     return (
                       <tr key={r.key}>
-                        <td className="px-3 py-2 font-mono text-[13px]">
+                        <td className="px-3 py-2 font-mono text-[13px] pointer-coarse:text-sm">
                           {r.address}
                           {r.label && <span className="ml-2 text-zinc-500">· {r.label}</span>}
                           {exists(r) && (

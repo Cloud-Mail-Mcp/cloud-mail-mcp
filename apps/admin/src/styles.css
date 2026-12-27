@@ -16,3 +16,16 @@ body {
     font-size: 16px !important;
   }
 }
+
+/* Touch screens (iPhone, iPad) are held further away than a monitor is read: a size up for
+   the small text. Tailwind's text-xs/sm/base/lg read these, so every page follows. */
+@media (pointer: coarse) {
+  :root {
+    --text-xs: 0.875rem;
+    --text-xs--line-height: 1.35;
+    --text-sm: 1rem;
+    --text-sm--line-height: 1.45;
+    --text-base: 1.0625rem;
+    --text-lg: 1.25rem;
+  }
+}

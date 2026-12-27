@@ -23,9 +23,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### On a phone
 
 - **Mail folders are reachable on a phone.** The admin panel hid them on small screens, so only the
-  inbox could be read. The button next to the search field now opens them.
+  inbox could be read. The ☰ button at the top left now opens them.
+- **Bigger text on phones and tablets.** The small print (dates, addresses, labels, buttons) was
+  hard to read; on touch screens it's now a size up everywhere.
+- **A tidier top of the inbox on a phone.** The folder's name is a large title, with the folders
+  button on its left and a round button for a new message on its right; search and the filters
+  sit underneath as larger buttons. The bar for selected messages only shows once you tick one.
+- **An open message has a bar at the top on a phone:** Back, Archive, Delete, and **⋯** for
+  everything else (mark unread, flag, move, spam, unsubscribe). The sender's address and the date
+  get lines of their own.
+- **Lists that ran off the screen fit or scroll.** The Audit log shows each entry stacked on a
+  phone, and the Accounts and Agents lists scroll sideways when they're wider than the screen.
 - The main pages are in a bar at the bottom of the screen, with the rest under **More**.
 - **The iPhone app uses the whole screen.** It left an empty band under the bar at the bottom.
+
+### Fixes
+
+- The server's hourly clean-up of its mail change log (what apps use to catch up) always failed,
+  so the log only grew. It now keeps the last 30 days, as intended.
 
 ### Write new mail
 

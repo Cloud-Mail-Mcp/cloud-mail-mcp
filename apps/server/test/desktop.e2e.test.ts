@@ -9,6 +9,7 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { trimMailChanges } from "@cloud-mail-mcp/core";
 import { createDb, eq, memberships, orgs, sql, users } from "@cloud-mail-mcp/db";
 import { prepareTestDatabase } from "@cloud-mail-mcp/db/testing";
 import { type AppDeps, buildApp } from "../src/app";
@@ -453,6 +454,27 @@ test("mail changes: new, read, moved and deleted, and nothing skipped by a slow 
   assert.equal(bad.reset, true);
   const old = Buffer.from(`1.1.0.${Date.now() - 40 * 86_400_000}`).toString("base64url");
   assert.equal((await api("GET", `/mail/changes?cursor=${old}`)).reset, true);
+});
+
+test("the change log keeps 30 days: older rows are trimmed", { skip }, async () => {
+  const old = (await deps.db.execute(sql`
+    INSERT INTO mail_changes (account_id, message_id, at)
+    VALUES (${accountId}, 0, now() - interval '40 days') RETURNING seq`)) as unknown as Array<{
+    seq: string;
+  }>;
+  const recent = (await deps.db.execute(sql`
+    INSERT INTO mail_changes (account_id, message_id) VALUES (${accountId}, 0) RETURNING seq`)) as unknown as Array<{
+    seq: string;
+  }>;
+  assert.ok((await trimMailChanges(deps.db)) >= 1);
+  const left = (await deps.db.execute(sql`
+    SELECT seq FROM mail_changes WHERE seq IN (${old[0]?.seq}, ${recent[0]?.seq})`)) as unknown as Array<{
+    seq: string;
+  }>;
+  assert.deepEqual(
+    left.map((r) => String(r.seq)),
+    [String(recent[0]?.seq)],
+  );
 });
 
 test("live events: an app hears that mail changed in its mailboxes", { skip }, async () => {

@@ -59,7 +59,7 @@ function PhoneTabs({ me, location, logout }: { me: Me; location: string; logout:
   const tabs = pagesFor(me, TABS);
   const rest = pagesFor(me, nav).filter((n) => !n.soon && !tabs.some((t) => t.href === n.href));
   const tab = (on: boolean) =>
-    `flex flex-1 flex-col items-center gap-0.5 py-1.5 text-[11px] ${
+    `flex flex-1 flex-col items-center gap-0.5 py-1.5 text-xs ${
       on ? "text-blue-600 dark:text-blue-400" : "text-zinc-500 dark:text-zinc-400"
     }`;
   return (

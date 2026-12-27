@@ -307,7 +307,7 @@ export function AgentsPage() {
           </div>
         </Card>
       ) : (
-        <div className="overflow-hidden rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+        <div className="overflow-x-auto rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
           <table className="w-full text-sm">
             <thead className="border-b border-zinc-200 bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/50">
               <tr>
@@ -328,12 +328,12 @@ export function AgentsPage() {
                       {a.name}
                     </Link>
                     {a.kind === "oauth" && (
-                      <span className="ml-2 rounded bg-blue-50 px-1.5 py-0.5 text-[10px] uppercase text-blue-700 dark:bg-blue-950 dark:text-blue-300">
+                      <span className="ml-2 rounded bg-blue-50 px-1.5 py-0.5 text-[10px] pointer-coarse:text-xs uppercase text-blue-700 dark:bg-blue-950 dark:text-blue-300">
                         signed in
                       </span>
                     )}
                     {a.disabled && (
-                      <span className="ml-2 rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] uppercase text-zinc-500 dark:bg-zinc-800">
+                      <span className="ml-2 rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] pointer-coarse:text-xs uppercase text-zinc-500 dark:bg-zinc-800">
                         disabled
                       </span>
                     )}

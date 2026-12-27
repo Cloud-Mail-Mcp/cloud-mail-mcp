@@ -258,7 +258,7 @@ export function ChatPage() {
                 ) : p.kind === "usage" ? (
                   <p
                     key={p.key}
-                    className="text-[11px] text-zinc-400"
+                    className="text-[11px] pointer-coarse:text-xs text-zinc-400"
                     title="Estimated from Anthropic's list prices. Totals: Settings → AI usage."
                   >
                     {p.tokens.toLocaleString()} tokens · about {formatUsd(p.costUsd)}

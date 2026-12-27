@@ -23,6 +23,7 @@ import {
   addr,
   api,
   downloadAttachment,
+  fullDate,
   type MailFolder,
   type MailTag,
   type MessageChecks,
@@ -257,19 +258,26 @@ function MessageCard({
           <p className="truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
             {onEdit && <span className="text-red-600 dark:text-red-400">Draft · </span>}
             {addr(m.from)}{" "}
-            <span className="font-normal text-zinc-500">&lt;{m.from?.email}&gt;</span>
+            <span className="font-normal text-zinc-500 max-sm:hidden">&lt;{m.from?.email}&gt;</span>
           </p>
+          {/* Phones: the address and the date on lines of their own, not squeezed beside the name. */}
+          {m.from?.email && m.from.email !== addr(m.from) && (
+            <p className="truncate text-xs text-zinc-500 sm:hidden">{m.from.email}</p>
+          )}
           {expanded ? (
-            <p className="truncate text-xs text-zinc-500">
+            <p className="truncate text-xs text-zinc-500 max-sm:mt-0.5">
               to {m.to.map(addr).join(", ")}
               {m.cc.length > 0 && <> · cc {m.cc.map(addr).join(", ")}</>}
             </p>
           ) : (
             <p className="truncate text-xs text-zinc-500">{m.snippet}</p>
           )}
+          <time className="text-xs text-zinc-500 sm:hidden" dateTime={m.date}>
+            {fullDate(m.date)}
+          </time>
         </div>
-        <time className="shrink-0 text-xs text-zinc-500" dateTime={m.date}>
-          {new Date(m.date).toLocaleString()}
+        <time className="shrink-0 text-xs text-zinc-500 max-sm:hidden" dateTime={m.date}>
+          {fullDate(m.date)}
         </time>
       </button>
       {expanded && (
@@ -457,6 +465,8 @@ function Reader({
   const [reply, setReply] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  /** Phones: the less-used actions, folded away under More. */
+  const [more, setMore] = useState(false);
   const msgs = thread.data?.messages ?? [];
   const current = msgs.find((m) => m.id === id) ?? msgs.at(-1);
 
@@ -466,6 +476,7 @@ function Reader({
     setReply("");
     setNote(null);
     setErr(null);
+    setMore(false);
   }, [id]);
 
   const act = useMutation({
@@ -532,26 +543,108 @@ function Reader({
     onError: (e) => setErr((e as Error).message),
   });
 
-  if (thread.isLoading) return <Spinner />;
+  // Phones: a way back even while the message loads, or when it couldn't be opened.
+  const back = (
+    <button
+      type="button"
+      onClick={onClose}
+      className="-ml-2 mb-2 flex h-11 items-center gap-1 rounded-full pr-3 pl-1 text-base font-medium text-blue-600 lg:hidden dark:text-blue-400"
+    >
+      <span aria-hidden="true">‹</span> Back
+    </button>
+  );
+  if (thread.isLoading)
+    return (
+      <>
+        {back}
+        <Spinner />
+      </>
+    );
   if (thread.error)
     return (
-      <Alert tone="error" title="Couldn't open this message">
-        {(thread.error as Error).message}
-      </Alert>
+      <>
+        {back}
+        <Alert tone="error" title="Couldn't open this message">
+          {(thread.error as Error).message}
+        </Alert>
+      </>
     );
   if (!current) return null;
 
+  const iconButton =
+    "flex size-11 items-center justify-center rounded-full text-zinc-700 active:bg-zinc-200 dark:text-zinc-200 dark:active:bg-zinc-800";
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
+      {/* Phones and small tablets: back on the left, the actions used most on the right. */}
+      <div className="sticky top-0 z-20 -mx-4 -mt-4 flex items-center gap-1 border-b border-zinc-200 bg-zinc-50/95 px-2 py-1 backdrop-blur sm:-mx-6 sm:-mt-6 lg:hidden dark:border-zinc-800 dark:bg-zinc-950/95">
+        <button
+          type="button"
+          onClick={onClose}
+          className="flex h-11 items-center gap-1 rounded-full pr-3 pl-1 text-base font-medium text-blue-600 active:bg-zinc-200 dark:text-blue-400 dark:active:bg-zinc-800"
+        >
+          <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className="size-6">
+            <path d="M12.8 4.2a.75.75 0 0 1 0 1.06L8.06 10l4.74 4.74a.75.75 0 1 1-1.06 1.06l-5.27-5.27a.75.75 0 0 1 0-1.06l5.27-5.27a.75.75 0 0 1 1.06 0Z" />
+          </svg>
+          Back
+        </button>
+        <span className="flex-1" />
+        {!current.draft && (
           <button
             type="button"
-            onClick={onClose}
-            className="-ml-1 mb-1 px-1 py-1.5 text-sm text-blue-600 hover:underline lg:hidden dark:text-blue-400"
+            onClick={() => onRemove("archive")}
+            aria-label="Archive"
+            className={iconButton}
           >
-            ← Back to list
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              strokeLinejoin="round"
+              strokeLinecap="round"
+              aria-hidden="true"
+              className="size-6"
+            >
+              <path d="M3.5 5h17v4h-17zM5 9v10h14V9M10 13h4" />
+            </svg>
           </button>
+        )}
+        <button
+          type="button"
+          onClick={() => onRemove("trash")}
+          aria-label="Delete"
+          className={iconButton}
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinejoin="round"
+            strokeLinecap="round"
+            aria-hidden="true"
+            className="size-6"
+          >
+            <path d="M4 7h16M9.5 7V4.5h5V7M6 7l1 13h10l1-13M10 11v5M14 11v5" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMore((m) => !m)}
+          aria-label="More actions"
+          aria-expanded={more}
+          aria-controls="message-actions"
+          className={`${iconButton} ${more ? "bg-zinc-200 dark:bg-zinc-800" : ""}`}
+        >
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className="size-6">
+            <circle cx="5.5" cy="12" r="1.8" />
+            <circle cx="12" cy="12" r="1.8" />
+            <circle cx="18.5" cy="12" r="1.8" />
+          </svg>
+        </button>
+      </div>
+      <div className="flex flex-wrap items-start justify-between gap-2 max-lg:pt-1">
+        <div className="min-w-0 max-lg:w-full">
           <button
             type="button"
             onClick={onToggleWide}
@@ -564,10 +657,10 @@ function Reader({
           >
             {wide ? "← Show list" : "Expand ⤢"}
           </button>
-          <h2 className="text-lg font-semibold text-zinc-900 dark:text-zinc-50">
+          <h2 className="text-lg font-semibold text-zinc-900 max-lg:text-xl max-lg:leading-snug dark:text-zinc-50">
             {current.subject || "(no subject)"}
           </h2>
-          <p className="text-xs text-zinc-500">
+          <p className="text-xs text-zinc-500 max-lg:mt-1">
             {current.account}
             {current.accountLabel && <> ({current.accountLabel})</>} · {current.folders.join(", ")}
             {msgs.length > 1 && <> · {msgs.length} messages</>}
@@ -592,7 +685,10 @@ function Reader({
             </label>
           )}
         </div>
-        <div className="flex flex-wrap gap-1.5">
+        <div
+          id="message-actions"
+          className={`flex-wrap gap-1.5 max-lg:w-full max-lg:gap-2 ${more ? "flex" : "hidden lg:flex"}`}
+        >
           <Button
             variant="secondary"
             onClick={() => act.mutate({ kind: current.unread ? "read" : "unread" })}
@@ -613,7 +709,11 @@ function Reader({
             />
           )}
           {!current.draft && (
-            <Button variant="secondary" onClick={() => onRemove("archive")}>
+            <Button
+              variant="secondary"
+              className="max-lg:hidden"
+              onClick={() => onRemove("archive")}
+            >
               Archive
             </Button>
           )}
@@ -648,6 +748,7 @@ function Reader({
           )}
           <Button
             variant="secondary"
+            className="max-lg:hidden"
             onClick={() => onRemove("trash")}
             title="Delete (Delete key)"
             aria-keyshortcuts="Delete"
@@ -1418,50 +1519,85 @@ export function MailPage() {
           }}
           className="border-b border-zinc-200 p-3 dark:border-zinc-800"
         >
-          <div className="flex gap-2">
+          {/* Phones: the folder's name as a big title, with the folders and new-message
+              buttons on either side; search and the filters go underneath. */}
+          <div className="mb-2.5 flex items-center gap-2 md:hidden">
             <button
               type="button"
               onClick={() => setShowFolders(true)}
               aria-label="Folders"
               aria-expanded={showFolders}
-              className="shrink-0 rounded-md border border-zinc-300 px-2.5 text-zinc-700 md:hidden dark:border-zinc-700 dark:text-zinc-300"
+              className="-ml-1 flex size-11 shrink-0 items-center justify-center rounded-full text-zinc-700 active:bg-zinc-200 dark:text-zinc-200 dark:active:bg-zinc-800"
             >
               <svg
                 viewBox="0 0 20 20"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="1.7"
+                strokeWidth="1.8"
                 strokeLinecap="round"
                 aria-hidden="true"
-                className="size-5"
+                className="size-6"
               >
                 <path d="M3 5.5h14M3 10h14M3 14.5h14" />
               </svg>
             </button>
+            <h1 className="min-w-0 flex-1 truncate text-2xl font-bold text-zinc-900 dark:text-zinc-50">
+              {query ? "Search" : view.label.split(" · ").at(-1)}
+              {!query && view.label.includes(" · ") && (
+                <span className="block truncate text-sm font-normal text-zinc-500">
+                  {view.label.split(" · ")[0]}
+                </span>
+              )}
+            </h1>
+            <button
+              type="button"
+              onClick={() => setComposing(emptyDraft)}
+              aria-label="New message"
+              className="flex size-11 shrink-0 items-center justify-center rounded-full bg-blue-600 text-white active:bg-blue-700"
+            >
+              <svg
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+                className="size-5"
+              >
+                <path d="M13.5 3.5l3 3L7 16H4v-3zM11.5 5.5l3 3" />
+              </svg>
+            </button>
+          </div>
+          <div className="flex gap-2">
             <input
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search: invoice from:dana has:attachment"
               aria-label="Search mail"
-              className="min-w-0 flex-1 rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+              className="min-w-0 flex-1 rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm max-md:rounded-lg max-md:py-2.5 dark:border-zinc-700 dark:bg-zinc-900"
             />
-            <Button
-              type="button"
-              className="shrink-0 px-3"
-              onClick={() => setComposing(emptyDraft)}
-              title="New message (c)"
-            >
-              New
-            </Button>
+            <div className="hidden shrink-0 md:block">
+              <Button
+                type="button"
+                className="h-full px-3"
+                onClick={() => setComposing(emptyDraft)}
+                title="New message (c)"
+              >
+                New
+              </Button>
+            </div>
           </div>
           {sentNote && (
             <p role="status" className="mt-2 text-xs text-green-700 dark:text-green-400">
               {sentNote}
             </p>
           )}
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 md:flex-nowrap">
-            <p className="w-full min-w-0 truncate text-sm font-medium text-zinc-700 md:w-auto md:text-xs md:font-normal md:text-zinc-500 dark:text-zinc-300">
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 max-md:mt-2.5 max-md:justify-start md:flex-nowrap">
+            <p
+              className={`w-full min-w-0 truncate text-sm font-medium text-zinc-700 md:block md:w-auto md:text-xs md:font-normal md:text-zinc-500 dark:text-zinc-300 ${query ? "" : "max-md:hidden"}`}
+            >
               {query
                 ? `Results for “${query}”${view.accountId ? ` in ${view.label.split(" · ")[0]}` : ""}`
                 : view.label}
@@ -1475,7 +1611,7 @@ export function MailPage() {
                   setSelected(null);
                   setChecked(new Set());
                 }}
-                className={`max-w-[9rem] shrink-0 rounded border px-1 py-0.5 text-xs ${
+                className={`max-w-[9rem] shrink-0 rounded border px-1 py-0.5 text-xs max-md:max-w-[11rem] max-md:rounded-full max-md:px-3 max-md:py-1.5 ${
                   tag
                     ? "border-blue-600 bg-blue-50 font-medium text-blue-700 dark:bg-blue-950/50 dark:text-blue-300"
                     : "border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
@@ -1494,7 +1630,7 @@ export function MailPage() {
               type="button"
               onClick={toggleUnread}
               aria-pressed={unreadOnly}
-              className={`shrink-0 rounded border px-1.5 py-0.5 text-xs ${
+              className={`shrink-0 rounded border px-1.5 py-0.5 text-xs max-md:rounded-full max-md:px-3.5 max-md:py-1.5 ${
                 unreadOnly
                   ? "border-blue-600 bg-blue-50 font-medium text-blue-700 dark:bg-blue-950/50 dark:text-blue-300"
                   : "border-zinc-300 text-zinc-600 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-400 dark:hover:bg-zinc-800"
@@ -1507,7 +1643,7 @@ export function MailPage() {
               <select
                 value={sort}
                 onChange={(e) => changeSort(e.target.value)}
-                className="rounded border border-zinc-300 bg-white px-1.5 py-0.5 text-xs text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                className="rounded border border-zinc-300 bg-white px-1.5 py-0.5 text-xs text-zinc-700 max-md:rounded-full max-md:px-3 max-md:py-1.5 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
               >
                 <option value="date:desc">Newest first</option>
                 <option value="date:asc">Oldest first</option>
@@ -1523,7 +1659,7 @@ export function MailPage() {
           <div
             role="toolbar"
             aria-label="Selected messages"
-            className="flex flex-wrap items-center gap-x-1 gap-y-1.5 border-b border-zinc-200 px-3 py-2 text-xs dark:border-zinc-800"
+            className={`${checkedIds.length ? "flex" : "hidden md:flex"} flex-wrap items-center gap-x-1 gap-y-1.5 border-b border-zinc-200 px-3 py-2 text-xs max-md:gap-y-2 dark:border-zinc-800`}
           >
             <label className="mr-1 flex items-center gap-2 text-zinc-600 dark:text-zinc-400">
               <input
@@ -1551,7 +1687,7 @@ export function MailPage() {
                     type="button"
                     disabled={bulkBusy}
                     onClick={() => void act(checkedIds, k)}
-                    className="rounded border border-zinc-300 px-1.5 py-0.5 text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                    className="rounded border border-zinc-300 px-1.5 py-0.5 max-md:px-2.5 max-md:py-1.5 text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
                   >
                     {label}
                   </button>
@@ -1560,7 +1696,7 @@ export function MailPage() {
                   type="button"
                   disabled={bulkBusy}
                   onClick={() => void act(checkedIds, inSpam ? "notspam" : "spam")}
-                  className="rounded border border-zinc-300 px-1.5 py-0.5 text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                  className="rounded border border-zinc-300 px-1.5 py-0.5 max-md:px-2.5 max-md:py-1.5 text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
                 >
                   {inSpam ? "Not spam" : "Spam"}
                 </button>
@@ -1584,7 +1720,7 @@ export function MailPage() {
                       }
                       refresh();
                     }}
-                    className="rounded border border-zinc-300 bg-white px-1 py-0.5 text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                    className="rounded border border-zinc-300 bg-white px-1 py-0.5 text-zinc-700 max-md:px-2 max-md:py-1.5 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
                   >
                     <option value="">Tag as…</option>
                     {tagList.map((t) => (
@@ -1605,7 +1741,7 @@ export function MailPage() {
                       if (!v) return;
                       void act(checkedIds, "move", v.startsWith("name:") ? v.slice(5) : Number(v));
                     }}
-                    className="rounded border border-zinc-300 bg-white px-1 py-0.5 text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                    className="rounded border border-zinc-300 bg-white px-1 py-0.5 text-zinc-700 max-md:px-2 max-md:py-1.5 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
                   >
                     <option value="">Move to…</option>
                     {moveTargets.map((t) => (
@@ -1619,7 +1755,7 @@ export function MailPage() {
                   type="button"
                   disabled={bulkBusy}
                   onClick={() => void act(checkedIds, "trash")}
-                  className="rounded border border-red-300 px-1.5 py-0.5 text-red-700 hover:bg-red-50 disabled:opacity-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/40"
+                  className="rounded border border-red-300 px-1.5 py-0.5 max-md:px-2.5 max-md:py-1.5 text-red-700 hover:bg-red-50 disabled:opacity-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/40"
                 >
                   {inTrash ? "Delete forever" : "Delete"}
                 </button>
@@ -1727,7 +1863,7 @@ export function MailPage() {
                       <span className="flex shrink-0 items-baseline gap-1.5">
                         {m.tags[0] && (
                           <span
-                            className={`rounded px-1.5 py-px text-[10px] font-medium ${
+                            className={`rounded px-1.5 py-px text-[10px] pointer-coarse:text-xs font-medium ${
                               m.tags[0] === "spam"
                                 ? "bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300"
                                 : "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300"
@@ -1760,7 +1896,7 @@ export function MailPage() {
                     </p>
                     <p className="truncate text-xs text-zinc-500">{m.snippet ?? ""}</p>
                     {!view.accountId && (accountsQ.data?.accounts.length ?? 0) > 1 && (
-                      <p className="mt-0.5 truncate text-[11px] text-zinc-400">
+                      <p className="mt-0.5 truncate text-[11px] pointer-coarse:text-xs text-zinc-400">
                         {m.account}
                         {m.accountLabel && ` · ${m.accountLabel}`}
                       </p>

@@ -250,49 +250,81 @@ export function AuditPage() {
           <p className="py-6 text-center text-sm text-zinc-500">No entries.</p>
         </Card>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
-          <table className="w-full text-sm">
-            <thead className="border-b border-zinc-200 bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/50">
-              <tr>
-                <th className="px-4 py-2.5 font-medium">When</th>
-                <th className="px-4 py-2.5 font-medium">Who</th>
-                <th className="px-4 py-2.5 font-medium">Action</th>
-                <th className="hidden px-4 py-2.5 font-medium md:table-cell">Account</th>
-                <th className="hidden px-4 py-2.5 font-medium lg:table-cell">Details</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
-              {rows.map((e) => (
-                <tr key={e.id} className={e.allowed ? "" : "bg-red-50/60 dark:bg-red-950/20"}>
-                  <td
-                    className="whitespace-nowrap px-4 py-2 text-zinc-600 dark:text-zinc-400"
+        <>
+          {/* Phones: one stacked entry per line instead of a table that runs off the screen. */}
+          <ul className="divide-y divide-zinc-100 rounded-lg border border-zinc-200 bg-white md:hidden dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-900">
+            {rows.map((e) => (
+              <li
+                key={e.id}
+                className={`px-4 py-3 text-sm ${e.allowed ? "" : "bg-red-50/60 dark:bg-red-950/20"}`}
+              >
+                <div className="flex items-baseline justify-between gap-3">
+                  <code className="min-w-0 break-all text-xs text-zinc-900 dark:text-zinc-100">
+                    {e.action}
+                  </code>
+                  <span
+                    className="shrink-0 text-xs text-zinc-500"
                     title={new Date(e.at).toLocaleString()}
                   >
                     {relTime(e.at)}
-                  </td>
-                  <td className="px-4 py-2 text-zinc-800 dark:text-zinc-200">{e.actor}</td>
-                  <td className="px-4 py-2">
-                    <code className="text-xs">{e.action}</code>
-                    {!e.allowed && (
-                      <span className="ml-2 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-medium uppercase text-red-700 dark:bg-red-950 dark:text-red-300">
-                        blocked
-                      </span>
-                    )}
-                  </td>
-                  <td className="hidden px-4 py-2 text-zinc-600 md:table-cell dark:text-zinc-400">
-                    {e.account ?? ""}
-                  </td>
-                  <td
-                    className="hidden max-w-md truncate px-4 py-2 font-mono text-xs text-zinc-500 lg:table-cell"
-                    title={JSON.stringify(e.detail)}
-                  >
-                    {e.target ?? (e.detail ? JSON.stringify(e.detail) : "")}
-                  </td>
+                  </span>
+                </div>
+                <p className="mt-0.5 break-all text-zinc-700 dark:text-zinc-300">
+                  {e.actor}
+                  {!e.allowed && (
+                    <span className="ml-2 rounded bg-red-100 px-1.5 py-0.5 text-xs font-medium uppercase text-red-700 dark:bg-red-950 dark:text-red-300">
+                      blocked
+                    </span>
+                  )}
+                </p>
+                {e.account && <p className="break-all text-xs text-zinc-500">{e.account}</p>}
+              </li>
+            ))}
+          </ul>
+          <div className="hidden overflow-x-auto rounded-lg border border-zinc-200 bg-white md:block dark:border-zinc-800 dark:bg-zinc-900">
+            <table className="w-full text-sm">
+              <thead className="border-b border-zinc-200 bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/50">
+                <tr>
+                  <th className="px-4 py-2.5 font-medium">When</th>
+                  <th className="px-4 py-2.5 font-medium">Who</th>
+                  <th className="px-4 py-2.5 font-medium">Action</th>
+                  <th className="hidden px-4 py-2.5 font-medium md:table-cell">Account</th>
+                  <th className="hidden px-4 py-2.5 font-medium lg:table-cell">Details</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                {rows.map((e) => (
+                  <tr key={e.id} className={e.allowed ? "" : "bg-red-50/60 dark:bg-red-950/20"}>
+                    <td
+                      className="whitespace-nowrap px-4 py-2 text-zinc-600 dark:text-zinc-400"
+                      title={new Date(e.at).toLocaleString()}
+                    >
+                      {relTime(e.at)}
+                    </td>
+                    <td className="px-4 py-2 text-zinc-800 dark:text-zinc-200">{e.actor}</td>
+                    <td className="px-4 py-2">
+                      <code className="text-xs">{e.action}</code>
+                      {!e.allowed && (
+                        <span className="ml-2 rounded bg-red-100 px-1.5 py-0.5 text-[10px] pointer-coarse:text-xs font-medium uppercase text-red-700 dark:bg-red-950 dark:text-red-300">
+                          blocked
+                        </span>
+                      )}
+                    </td>
+                    <td className="hidden px-4 py-2 text-zinc-600 md:table-cell dark:text-zinc-400">
+                      {e.account ?? ""}
+                    </td>
+                    <td
+                      className="hidden max-w-md truncate px-4 py-2 font-mono text-xs text-zinc-500 lg:table-cell"
+                      title={JSON.stringify(e.detail)}
+                    >
+                      {e.target ?? (e.detail ? JSON.stringify(e.detail) : "")}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
       {q.hasNextPage && (
         <div className="mt-4 text-center">
