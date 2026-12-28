@@ -23,7 +23,9 @@ export async function prepareTestDatabase(
       await admin
         .unsafe(`CREATE DATABASE "${name.replace(/"/g, "")}"`)
         .catch((e: { code?: string }) => {
-          if (e.code !== "42P04") throw e; // created concurrently by the other test suite
+          // Created at the same moment by another test suite: Postgres says "already exists"
+          // (42P04) or, in a closer race, a duplicate key in pg_database (23505).
+          if (e.code !== "42P04" && e.code !== "23505") throw e;
         });
   } finally {
     await admin.end();
