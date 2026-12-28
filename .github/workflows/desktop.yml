@@ -280,7 +280,8 @@ jobs:
             ' "$src/windows/AppxManifest.xml" "$layout/AppxManifest.xml"
           makeappx=$(ls "/c/Program Files (x86)/Windows Kits/10/bin/"10.*/x64/makeappx.exe | sort -V | tail -1)
           mkdir -p store
-          "$makeappx" pack /o /d "$(cygpath -w "$layout")" /p "$(cygpath -w "store/Cloud-Mail-MCP-$V-windows-store$STORE_SUFFIX.msix")"
+          # MSYS_NO_PATHCONV: Git's bash would otherwise turn the /o /d /p options into paths.
+          MSYS_NO_PATHCONV=1 "$makeappx" pack /o /d "$(cygpath -w "$layout")" /p "$(cygpath -w "store/Cloud-Mail-MCP-$V-windows-store$STORE_SUFFIX.msix")"
           ls -l store
       - uses: actions/upload-artifact@v4
         with:
