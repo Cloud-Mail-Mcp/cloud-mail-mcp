@@ -12,6 +12,10 @@ rust-version = "1.80"
 name = "cloud_mail_mcp_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+# The Microsoft Store build: the Store installs updates, so the app doesn't look for its own.
+store = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

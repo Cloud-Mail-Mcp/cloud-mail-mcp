@@ -515,8 +515,9 @@ pub fn run() {
             });
             #[cfg(debug_assertions)]
             tauri::async_runtime::spawn(dev::eval(app.handle().clone()));
+            // Not in the Microsoft Store build: the Store updates the app itself.
             #[cfg(desktop)]
-            if !cfg!(debug_assertions) {
+            if !cfg!(debug_assertions) && !cfg!(feature = "store") {
                 updates::watch(app.handle().clone());
             }
             Ok(())

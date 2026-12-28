@@ -27,7 +27,12 @@
 #     APPLE_API_KEY_P8            App Store Connect API: the .p8 file's contents
 #   Without them the app is signed ad hoc (signingIdentity "-" in tauri.conf.json), which Apple
 #   silicon Macs need to run it at all; APPLE_SIGNING_IDENTITY replaces that when set.
-#   The Windows setup isn't signed yet: SmartScreen asks before it runs.
+#   The Windows setup isn't signed yet: SmartScreen asks before it runs. The Microsoft Store package
+#   needs no certificate (the Store signs it), only its identity from Partner Center, as repository
+#   variables (Settings → Secrets and variables → Actions → Variables):
+#     MSIX_IDENTITY_NAME           Package/Identity/Name, e.g. 12345Example.CloudMailMCP
+#     MSIX_PUBLISHER               Package/Identity/Publisher, e.g. CN=1A2B3C4D-...
+#     MSIX_PUBLISHER_DISPLAY_NAME  Package/Properties/PublisherDisplayName
 name: Desktop
 
 on:
@@ -243,6 +248,45 @@ jobs:
           path: screenshots/
           retention-days: 14
           if-no-files-found: ignore
+
+      # The Microsoft Store package (.msix): the same app without its own updater (the Store updates
+      # it), unsigned (the Store signs it). Upload it in Partner Center. Its identity comes from
+      # Partner Center → the app → Product identity, saved as repository variables; without them
+      # the package is built with stand-in values only to check that it builds.
+      - name: Microsoft Store package
+        env:
+          IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+          PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          if [ -z "$IDENTITY_NAME" ] || [ -z "$PUBLISHER" ] || [ -z "$PUBLISHER_DISPLAY_NAME" ]; then
+            echo "::warning::MSIX_IDENTITY_NAME, MSIX_PUBLISHER or MSIX_PUBLISHER_DISPLAY_NAME isn't set: the Store package uses stand-in values and can't be uploaded."
+            IDENTITY_NAME=CloudMailMCP.Test PUBLISHER="CN=Cloud Mail MCP Test" PUBLISHER_DISPLAY_NAME="Cloud Mail MCP" STORE_SUFFIX=-test
+          fi
+          pnpm --filter @cloud-mail-mcp/desktop tauri build --ci --target "$TARGET" --features store --no-bundle
+          src=apps/desktop/src-tauri
+          layout="$RUNNER_TEMP/msix"
+          rm -rf "$layout" && mkdir -p "$layout/Assets"
+          cp "$src/target/$TARGET/release/cloud-mail-mcp-desktop.exe" "$layout/"
+          for f in StoreLogo Square44x44Logo Square150x150Logo; do cp "$src/icons/$f.png" "$layout/Assets/"; done
+          IDENTITY_NAME="$IDENTITY_NAME" PUBLISHER="$PUBLISHER" PUBLISHER_DISPLAY_NAME="$PUBLISHER_DISPLAY_NAME" VERSION="$V.0" \
+            node -e '
+              const fs = require("fs");
+              const esc = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+              let m = fs.readFileSync(process.argv[1], "utf8");
+              for (const k of ["IDENTITY_NAME", "PUBLISHER", "PUBLISHER_DISPLAY_NAME", "VERSION"])
+                m = m.replaceAll(`@${k}@`, esc(process.env[k]));
+              fs.writeFileSync(process.argv[2], m);
+            ' "$src/windows/AppxManifest.xml" "$layout/AppxManifest.xml"
+          makeappx=$(ls "/c/Program Files (x86)/Windows Kits/10/bin/"10.*/x64/makeappx.exe | sort -V | tail -1)
+          mkdir -p store
+          "$makeappx" pack /o /d "$(cygpath -w "$layout")" /p "$(cygpath -w "store/Cloud-Mail-MCP-$V-windows-store$STORE_SUFFIX.msix")"
+          ls -l store
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloud-mail-mcp-windows-store-${{ env.V }}
+          path: store/
+          retention-days: 14
 
   # The iPhone app: tried out in the simulator (apps/desktop/test/iphone.mjs), then built for real
   # phones. Not part of desktop releases: iPhone apps come from the App Store or TestFlight, which
