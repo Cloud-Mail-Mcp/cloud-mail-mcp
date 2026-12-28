@@ -43,7 +43,7 @@ on:
       only:
         description: Which app to build
         type: choice
-        options: [all, mac, windows, iphone]
+        options: [all, mac, windows, iphone, store]
         default: all
 
 permissions:
@@ -142,7 +142,8 @@ jobs:
           retention-days: 14
 
   windows:
-    if: inputs.only == '' || inputs.only == 'all' || inputs.only == 'windows'
+    # only=store: just the Microsoft Store package, without the installer and its tests.
+    if: inputs.only == '' || inputs.only == 'all' || inputs.only == 'windows' || inputs.only == 'store'
     runs-on: windows-latest
     timeout-minutes: 90
     defaults:
@@ -172,6 +173,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       - name: Unit tests
+        if: inputs.only != 'store'
         working-directory: apps/desktop/src-tauri
         run: |
           mkdir -p ../../admin/dist-desktop
@@ -179,6 +181,7 @@ jobs:
 
       # The same app as an older version that looks for updates at the test server.
       - name: Build an old version to update from
+        if: inputs.only != 'store'
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -223,6 +226,7 @@ jobs:
           retention-days: 14
 
       - name: Install it, update it and try it out
+        if: inputs.only != 'store'
         env:
           UPDATE_DIR: ${{ runner.temp }}/update
         run: |
